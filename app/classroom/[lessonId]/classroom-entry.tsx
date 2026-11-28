@@ -983,11 +983,13 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     setToolProblem("");
     setBoardCode(null);
     const on = media.whiteboard !== "presenting";
-    // Zoom's board is an iframe, so its menus fit only in a tall stage. Round 18 (2026-11-26) took the
-    // stage full screen on opening it; round 18o (the thirteenth real-Zoom sitting, 2026-11-28: the
-    // user found that inconvenient) no longer does: on a computer the stage is made tall enough for
-    // Zoom's menus and the page scrolls instead (data-zoom-board, classroom.css). Full screen stays
-    // one press away on the stage bar ("全螢幕檢視教材").
+    // Zoom's board is an iframe, so its "+" menu fits whole only in a tall stage. Round 18 (2026-11-26)
+    // took the stage full screen on opening it; the user found that inconvenient (the thirteenth
+    // real-Zoom sitting, 2026-11-28), and a taller stage with a scrolling page looked broken, so the
+    // user chose (2026-11-28 ~21:15): the board stays where and as large as the stage is, nothing
+    // scrolls, and the menu is seen whole with the stage bar's full screen ("全螢幕檢視教材", Esc
+    // back). The pens and colours are on the board's left and always in sight. The page marks an open
+    // Zoom board (data-zoom-board) for the tests only.
     // Zoom does not open its whiteboard during a screen share (its error 8002). This page's own share
     // is stopped first, so one press opens the board (2026-11-19); someone else's share is said at
     // once, and nothing is tried.

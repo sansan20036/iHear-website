@@ -201,7 +201,8 @@ try {
     await boardButton.click();
     await expect(boardButton).toHaveAttribute('aria-pressed', 'true');
     // Round 18o (2026-11-28; round 18 took the stage full screen here, which the user found
-    // inconvenient): opening Zoom's board leaves the page as it is; the stage is made tall instead.
+    // inconvenient): opening Zoom's board leaves the page as it is (the stage bar's full screen shows
+    // Zoom's whole menu when wanted, the user's choice of 2026-11-28 ~21:15).
     await expect(kyle.locator('.room2')).toHaveAttribute('data-zoom-board', 'on');
     await kyle.waitForTimeout(300);
     expect(await kyle.evaluate(() => document.fullscreenElement)).toBe(null);
