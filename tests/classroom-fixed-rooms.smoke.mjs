@@ -64,12 +64,29 @@ try {
     await expect(shown).toContainText('/classroom/r/FR-');
     link = (await shown.innerText()).trim();
     expect(new URL(link).hash).toMatch(/^#k=[A-Za-z0-9_-]{43}$/);
+    // 2026-11-29: the room's tutor link, in a box of its own, shown this once too.
+    const tutorShown = admin.locator('[data-room-tutor-link] code');
+    await expect(tutorShown).toContainText('/classroom/r/FR-');
+    const tutorLink = (await tutorShown.innerText()).trim();
+    expect(new URL(tutorLink).pathname).toBe(new URL(link).pathname);
+    expect(new URL(tutorLink).hash).toMatch(/^#k=[A-Za-z0-9_-]{43}$/);
+    expect(tutorLink).not.toBe(link);
+    await expect(admin.locator('[data-room-tutor-link]')).toContainText('只交給小老師');
     await shot(admin, 'r1-created');
     await admin.getByRole('button', { name: '我已經記下連結' }).click();
     await expect(admin.locator('[data-room-link]')).toHaveCount(0);
+    await expect(admin.locator('[data-room-tutor-link]')).toHaveCount(0);
     await admin.reload();
     await expect(roomCard()).toBeVisible();
     await expect(admin.locator('[data-room-link]')).toHaveCount(0);
+    await expect(roomCard().locator('[data-tutor-link-version]')).toHaveText('小老師連結第 1 版');
+    // The tutor link is replaced on its own: a new one, shown once in the card; the room's link stays.
+    await roomCard().getByRole('button', { name: '更換小老師連結' }).click();
+    await expect(roomCard().locator('[data-room-tutor-link] code')).toContainText('/classroom/r/FR-');
+    expect((await roomCard().locator('[data-room-tutor-link] code').innerText()).trim()).not.toBe(tutorLink);
+    await expect(roomCard().locator('[data-room-link]')).toHaveCount(0);
+    await admin.getByRole('button', { name: '我已經記下連結' }).click();
+    await expect(roomCard().locator('[data-tutor-link-version]')).toHaveText('小老師連結第 2 版');
   });
 
   // Round 7 (2026-11-21): one room's change whose answer never arrives (the server made it).
@@ -88,7 +105,7 @@ try {
       // Round 18: rooms made on the page are direct by default; this check is about the owner letting people in.
       await admin.locator('[data-room-direct-choice] input[type="checkbox"]').uncheck();
       await admin.getByRole('button', { name: '建立教室' }).click();
-      await expect(admin.getByText('教室「Room 2」已經建立，但它的連結沒有送到這個頁面（沒有人看過這個連結）。請在這間教室按「更換連結」，取得新的連結。')).toBeVisible();
+      await expect(admin.getByText('教室「Room 2」已經建立，但它的連結沒有送到這個頁面（沒有人看過這個連結）。請在這間教室按「更換連結」，取得新的連結；小老師連結也請按「更換小老師連結」。')).toBeVisible();
       await expect(admin.getByLabel('教室名稱（例如 Room 1）')).toHaveValue('Room 2');
       await expect(admin.locator('[data-room="Room 2"]')).toHaveCount(1);
       await expect(admin.locator('[data-room-link]')).toHaveCount(0);

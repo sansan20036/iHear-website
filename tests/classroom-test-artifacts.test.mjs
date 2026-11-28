@@ -14,7 +14,8 @@ describe("whole links never end up in test pictures or in the repository", () =>
       expect(text.match(/\.screenshot\(/g) ?? [], name).toEqual([]);
     }
     const helper = await readFile("tests/helpers/academy-smoke.mjs", "utf8");
-    expect(helper).toContain("export const LINK_ON_SCREEN = '.classroom-link code, [data-student-link] code, [data-room-link] code';");
+    // 2026-11-29: a fixed room's tutor link is masked like the room's own.
+    expect(helper).toContain("export const LINK_ON_SCREEN = '.classroom-link code, [data-student-link] code, [data-room-link] code, [data-room-tutor-link] code';");
     expect(helper).toContain("page.screenshot({ ...options, mask: [...(options.mask ?? []), page.locator(LINK_ON_SCREEN)] })");
     // Those are the places: the one-to-one lesson's link box, the students' links of a block (made
     // by hand or by a schedule import), a fixed room's link. No other page shows a link in <code>.

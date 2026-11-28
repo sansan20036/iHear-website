@@ -31,13 +31,16 @@ type Room = {
   // form, capacity and minutes: the room's settings; the lesson's start, end and whether 30 more minutes
   // fit (the user, 2026-11-24).
   // entry (round 18): "direct" (in at once with a name) or "approval" (the owner lets them in).
-  id: string; label: string; linkGeneration: number; capacity: number; form?: "one_to_one" | "group"; minutes?: number; entry?: "direct" | "approval"; disabled?: boolean;
+  // tutorLinkGeneration (2026-11-29): the room's tutor link's version; 0 for a room made before tutor links.
+  id: string; label: string; linkGeneration: number; tutorLinkGeneration?: number; capacity: number; form?: "one_to_one" | "group"; minutes?: number; entry?: "direct" | "approval"; disabled?: boolean;
   lesson: { lessonId: string; startedAt?: string; endsAt: string; extendable?: boolean } | null; waiting: Person[]; inRoom: Person[];
   recording?: { on: boolean; available: boolean; status?: string; label?: string; anomalies?: { code: string; severity: string }[]; consentLacking?: { inRoom: number; takenOut: string[] } }; members?: Member[];
 };
 // A room's link, or (Gate B) one student's own link: shown once.
 // roomId (round 18d): the link was made from that room's card, and is shown there.
-type Shown = { room: string; link: string; student?: string; roomId?: string } | null;
+// tutor (2026-11-29): the link is the room's tutor link; tutorLink: a new room's tutor link, shown with
+// the room's link in the same box.
+type Shown = { room: string; link: string; student?: string; roomId?: string; tutor?: boolean; tutorLink?: string } | null;
 // One list of links being gathered: the rooms it is about (asked, by name), each link's version
 // before the first change (baseline), the newest link received per room (made), where each room
 // stands (states), whether those states were read from the server after the last change (checked),
@@ -115,12 +118,20 @@ function unknownOutcome(action: string, input: Record<string, unknown>, before: 
   if (action === "create" && before) {
     const known = new Set(before.map((room) => room.id));
     const made = now.find((room) => !known.has(room.id) && labelKey(room.label) === labelKey(input.label));
-    return made ? `教室「${made.label}」已經建立，但它的連結沒有送到這個頁面（沒有人看過這個連結）。請在這間教室按「更換連結」，取得新的連結。` : ERRORS.CREATE_UNKNOWN;
+    return made ? `教室「${made.label}」已經建立，但它的連結沒有送到這個頁面（沒有人看過這個連結）。請在這間教室按「更換連結」，取得新的連結；小老師連結也請按「更換小老師連結」。` : ERRORS.CREATE_UNKNOWN;
   }
   if (action === "replace_link") {
     const was = before?.find((room) => room.id === input.room)?.linkGeneration;
     const is = now.find((room) => room.id === input.room)?.linkGeneration;
     return was != null && is != null && is > was ? ERRORS.REPLACED_UNSEEN : ERRORS.REPLACE_UNKNOWN;
+  }
+  // 2026-11-29: the tutor link, as the room's link.
+  if (action === "replace_tutor_link") {
+    const was = before?.find((room) => room.id === input.room)?.tutorLinkGeneration ?? 0;
+    const is = now.find((room) => room.id === input.room)?.tutorLinkGeneration ?? 0;
+    return is > was
+      ? "小老師連結已經更換，但新的連結沒有送到這個頁面；舊的小老師連結已經不能用。請再按一次「更換小老師連結」，取得新的連結。"
+      : "沒有收到伺服器的結果。目前看來小老師連結沒有更換（或伺服器還在處理）：請稍等一下再看一次。";
   }
   if (action === "add_member") {
     const listed = now.find((room) => room.id === input.room)?.members?.some((member) => member.code === String(input.code ?? "").trim());
@@ -264,7 +275,11 @@ export default function FixedRoomsPage() {
       }
       if (typeof data.link === "string") {
         const room = (data.room as { label?: string } | undefined)?.label ?? before?.find((entry) => entry.id === input.room)?.label ?? String(input.room ?? "");
-        setShown({ room, link: data.link, ...(input.room ? { roomId: String(input.room) } : {}) });
+        // 2026-11-29: a new room gives its tutor link too, shown in the same box.
+        setShown({ room, link: data.link, ...(typeof data.tutorLink === "string" ? { tutorLink: data.tutorLink } : {}), ...(input.room ? { roomId: String(input.room) } : {}) });
+      } else if (typeof data.tutorLink === "string") {
+        const room = before?.find((entry) => entry.id === input.room)?.label ?? String(input.room ?? "");
+        setShown({ room, link: data.tutorLink, tutor: true, ...(input.room ? { roomId: String(input.room) } : {}) });
       }
       if (typeof data.passLink === "string") {
         const room = before?.find((entry) => entry.id === input.room)?.label ?? String(input.room ?? "");
@@ -442,14 +457,28 @@ export default function FixedRoomsPage() {
   const creating = list?.kind === "create";
   const needLinks = summary ? [...summary.lost, ...summary.replacedAgain] : [];
   // A link shown this once (round 18d: in the room's card when it was made there, else at the top).
-  const linkBox = (value: NonNullable<Shown>) => (
-    <div role="status" data-room-link data-room-link-in={value.roomId ? "card" : "top"}>
-      {value.student
-        ? <p data-pass-link>「{value.room}」裡 {value.student} 的個人連結（只顯示這一次，請只交給這位學生；遺失或給錯人時請按「重發個人連結」）：</p>
-        : <p>「{value.room}」的教室連結（只顯示這一次，請直接交給這間教室的人；遺失時請更換連結）：</p>}
-      <p><code>{`${window.location.origin}${value.link}`}</code></p>
-      <button type="button" onClick={() => setShown(null)}>我已經記下連結</button>
+  // 2026-11-29: a tutor link has a box of its own (data-room-tutor-link), so [data-room-link] still
+  // holds exactly one link (the room's, or a student's own); one "noted" button closes both.
+  const tutorText = (room: string) => `「${room}」的小老師連結（只顯示這一次，請只交給小老師：用它進來的人在 Zoom 是主持人或管理者，可以開 Zoom 白板、開始和停止錄影；外流時請按「更換小老師連結」）：`;
+  const noted = <button type="button" onClick={() => setShown(null)}>我已經記下連結</button>;
+  const tutorBox = (value: NonNullable<Shown>, link: string, last: boolean) => (
+    <div role="status" data-room-tutor-link data-room-link-in={value.roomId ? "card" : "top"}>
+      <p>{tutorText(value.room)}</p>
+      <p><code>{`${window.location.origin}${link}`}</code></p>
+      {last && noted}
     </div>
+  );
+  const linkBox = (value: NonNullable<Shown>) => value.tutor ? tutorBox(value, value.link, true) : (
+    <>
+      <div role="status" data-room-link data-room-link-in={value.roomId ? "card" : "top"}>
+        {value.student
+          ? <p data-pass-link>「{value.room}」裡 {value.student} 的個人連結（只顯示這一次，請只交給這位學生；遺失或給錯人時請按「重發個人連結」）：</p>
+          : <p>「{value.room}」的學生連結（只顯示這一次，請直接交給這間教室的學生；遺失時請更換連結）：</p>}
+        <p><code>{`${window.location.origin}${value.link}`}</code></p>
+        {!value.tutorLink && noted}
+      </div>
+      {value.tutorLink && tutorBox(value, value.tutorLink, true)}
+    </>
   );
 
   return (
@@ -519,11 +548,12 @@ export default function FixedRoomsPage() {
         <article key={room.id} className="admin-card" data-room={room.label} data-room-in-use={room.disabled ? "no" : "yes"}>
           <h2>{room.label}{room.disabled ? "（停用中）" : ""}</h2>
           {shown && shown.roomId === room.id && linkBox(shown)}
-          <p>{room.lesson ? `上課中，最晚到 ${time(room.lesson.endsAt)}` : "目前沒有在上課"}・教室裡 {room.inRoom.length}/{room.capacity} 人・連結第 {room.linkGeneration} 版</p>
+          <p>{room.lesson ? `上課中，最晚到 ${time(room.lesson.endsAt)}` : "目前沒有在上課"}・教室裡 {room.inRoom.length}/{room.capacity} 人・學生連結第 {room.linkGeneration} 版・<span data-tutor-link-version={room.tutorLinkGeneration ?? 0}>{room.tutorLinkGeneration ? `小老師連結第 ${room.tutorLinkGeneration} 版` : "還沒有小老師連結"}</span></p>
           <p data-room-settings-now={`${room.form ?? "group"}:${room.capacity}:${room.minutes ?? 120}:${room.entry ?? "approval"}`}>{room.entry === "direct" ? "直接進入" : "老師讓他進入"}・{room.form === "one_to_one" ? "一對一" : "小組"}・最多 {room.capacity} 人・每次上課 {room.minutes ?? 120} 分鐘（可延長，最長 180 分鐘）</p>
           {room.disabled && <p role="note" data-room-disabled>這間教室停用中：拿連結的人不能申請進入，也不能讓人進來。連結沒有改變，重新啟用後原本的連結可以再用。</p>}
           <p>
-            <button type="button" disabled={busy} onClick={() => void act("replace_link", { room: room.id }, `更換「${room.label}」的連結？舊連結立刻不能再用來進教室；已經在教室裡的人不受影響。新連結只顯示一次。`)}>更換連結</button>
+            <button type="button" disabled={busy} onClick={() => void act("replace_link", { room: room.id }, `更換「${room.label}」的學生連結？舊的學生連結立刻不能再用來進教室；小老師連結不受影響；已經在教室裡的人不受影響。新連結只顯示一次。`)}>更換連結</button>
+            <button type="button" data-replace-tutor-link disabled={busy} onClick={() => void act("replace_tutor_link", { room: room.id }, room.tutorLinkGeneration ? `更換「${room.label}」的小老師連結？舊的小老師連結立刻不能再用；學生連結不受影響；已經在教室裡的人不受影響。新連結只顯示一次。` : `建立「${room.label}」的小老師連結？用它進來的人在 Zoom 是主持人或管理者。連結只顯示一次。`)}>{room.tutorLinkGeneration ? "更換小老師連結" : "建立小老師連結"}</button>
             {room.lesson && <button type="button" disabled={busy} onClick={() => void act("end_lesson", { room: room.id }, `結束「${room.label}」這次上課？所有人會離開，Session 會結束。`)}>結束這次上課</button>}
             {room.lesson && room.lesson.extendable !== false && <button type="button" data-room-extend disabled={busy} onClick={() => void act("extend_lesson", { room: room.id }, `「${room.label}」這次上課延長 30 分鐘？從開始算起最長 180 分鐘。`)}>延長 30 分鐘</button>}
             {room.lesson && room.lesson.extendable === false && <span data-room-extend-limit>已到最長 180 分鐘，不能再延長</span>}
