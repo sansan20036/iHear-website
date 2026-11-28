@@ -54,9 +54,16 @@ export const PILOT_OPTIONAL = {
 const ZOOM_REQUIRED = ['CLASSROOM_PROVIDER', 'ZOOM_VIDEO_SDK_KEY', 'ZOOM_VIDEO_SDK_SECRET', 'ZOOM_VIDEO_SDK_API_KEY', 'ZOOM_VIDEO_SDK_API_SECRET', 'ZOOM_VIDEO_SDK_WEBHOOK_SECRET'];
 export const LESSONS_REQUIRED = Object.fromEntries(ZOOM_REQUIRED.map(name => [name, PILOT_REQUIRED[name]]));
 export const RECORDING_SETTINGS = Object.keys({ ...PILOT_REQUIRED, ...PILOT_OPTIONAL }).filter(name => !ZOOM_REQUIRED.includes(name) && name !== 'CRON_SECRET');
+// The fixed rooms and their own board, public chat and share turn (the user's GO of 2026-11-28
+// ~22:55, 「同意上線，搬到東京」, after the teacher confirmed the 24 points): allowed in production,
+// each exactly "on" when set. Fixed rooms' recording and the permanent entry stay forbidden below.
+export const FIXED_ROOM_SWITCHES = {
+  CLASSROOM_FIXED_ROOMS: { exact: 'on' }, CLASSROOM_ROOM_BOARD: { exact: 'on' },
+  CLASSROOM_ROOM_CHAT: { exact: 'on' }, CLASSROOM_ROOM_SHARE_TURN: { exact: 'on' },
+};
 const PROFILES = {
-  pilot: { required: PILOT_REQUIRED, recommended: PILOT_RECOMMENDED, optional: PILOT_OPTIONAL, absent: [] },
-  lessons: { required: LESSONS_REQUIRED, recommended: PILOT_RECOMMENDED, optional: { CRON_SECRET: PILOT_OPTIONAL.CRON_SECRET }, absent: RECORDING_SETTINGS },
+  pilot: { required: PILOT_REQUIRED, recommended: PILOT_RECOMMENDED, optional: { ...PILOT_OPTIONAL, ...FIXED_ROOM_SWITCHES }, absent: [] },
+  lessons: { required: LESSONS_REQUIRED, recommended: PILOT_RECOMMENDED, optional: { CRON_SECRET: PILOT_OPTIONAL.CRON_SECRET, ...FIXED_ROOM_SWITCHES }, absent: RECORDING_SETTINGS },
 };
 // Never in production: they delete vendor copies, open block recording, or exist for local and
 // synthetic tests only (each is refused or meaningless there, and some would change behaviour).
@@ -67,10 +74,10 @@ const PROFILES = {
 // deletion mode, and the fixed rooms' file-name rule (iHear's decisions: 保存期限, file names).
 // Round 12: which kinds of recording a period covers, and who may apply it (保存期限, who may delete).
 // Round 15 (2026-11-24): the fixed rooms' own board, public chat and share turn on our server (the
-// user's decisions of 11/23 20:45 and 21:35; developed locally, each off unless set).
+// user's decisions of 11/23 20:45 and 21:35; developed locally, each off unless set). They and the
+// fixed rooms themselves left this list on 2026-11-28 by the user's own GO (FIXED_ROOM_SWITCHES).
 export const FORBIDDEN = [
-  'CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_FIXED_ROOMS', 'CLASSROOM_PERMANENT_ENTRY',
-  'CLASSROOM_ROOM_BOARD', 'CLASSROOM_ROOM_CHAT', 'CLASSROOM_ROOM_SHARE_TURN',
+  'CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_PERMANENT_ENTRY',
   'CLASSROOM_RECORDING_RETENTION_DAYS', 'CLASSROOM_RECORDING_RETENTION_MODE', 'CLASSROOM_FIXED_ROOM_FILE_NAMES',
   'CLASSROOM_RECORDING_RETENTION_SCOPE', 'CLASSROOM_RECORDING_RETENTION_DELETERS',
   'CLASSROOM_VENDOR_DELETION', 'CLASSROOM_MULTI_RECORDING', 'CLASSROOM_TRIAL_CONSENT',

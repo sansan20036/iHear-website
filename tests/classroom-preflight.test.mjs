@@ -17,7 +17,7 @@ vi.mock('../lib/classroom-store', async original => ({
   }),
 }));
 
-const { checkMetadata, checkValues, summary, PILOT_REQUIRED, PILOT_CONSENT_VERSION, LESSONS_REQUIRED, RECORDING_SETTINGS } = await import('../tools/classroom-preflight/env-check.mjs');
+const { checkMetadata, checkValues, summary, PILOT_REQUIRED, PILOT_CONSENT_VERSION, LESSONS_REQUIRED, RECORDING_SETTINGS, FIXED_ROOM_SWITCHES, FORBIDDEN } = await import('../tools/classroom-preflight/env-check.mjs');
 const { assessSettings } = await import('../tools/classroom-preflight/zoom-settings.mjs');
 const { describeSession, describeRecordings } = await import('../tools/classroom-preflight/zoom-sessions.mjs');
 const { runSafeChecks, validationBody, ONLY_EVENT } = await import('../tools/classroom-preflight/webhook-safe-check.mjs');
@@ -59,10 +59,13 @@ describe('env-check', () => {
     expect(codes(checkMetadata(swap('CLASSROOM_PROVIDER', { target: ['preview', 'production'] }), 'pilot'))).toEqual(['error:CLASSROOM_PROVIDER:NOT_PRODUCTION_ONLY']);
     expect(codes(checkMetadata([...pilotListing, { key: 'CLASSROOM_VENDOR_DELETION', type: 'sensitive', target: ['production'] }], 'pilot'))).toEqual(['error:CLASSROOM_VENDOR_DELETION:FORBIDDEN_IN_PRODUCTION']);
     expect(codes(checkMetadata([...pilotListing, { key: 'CLASSROOM_MULTI_RECORDING', type: 'sensitive', target: ['production'] }], 'pilot'))).toEqual(['error:CLASSROOM_MULTI_RECORDING:FORBIDDEN_IN_PRODUCTION']);
-    // Round 4: what is not approved yet is refused in production too (Gate B; D-16, D-14).
-    for (const key of ['CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_FIXED_ROOMS', 'CLASSROOM_PERMANENT_ENTRY']) expect(codes(checkMetadata([...pilotListing, { key, type: 'sensitive', target: ['production'] }], 'pilot')), key).toEqual([`error:${key}:FORBIDDEN_IN_PRODUCTION`]);
-    // Round 15 (2026-11-24): the fixed rooms' board, public chat and share turn on our server.
-    for (const key of ['CLASSROOM_ROOM_BOARD', 'CLASSROOM_ROOM_CHAT', 'CLASSROOM_ROOM_SHARE_TURN']) expect(codes(checkMetadata([...pilotListing, { key, type: 'sensitive', target: ['production'] }], 'pilot')), key).toEqual([`error:${key}:FORBIDDEN_IN_PRODUCTION`]);
+    // Round 4: what is not approved yet is refused in production too (Gate B; D-16).
+    for (const key of ['CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_PERMANENT_ENTRY']) expect(codes(checkMetadata([...pilotListing, { key, type: 'sensitive', target: ['production'] }], 'pilot')), key).toEqual([`error:${key}:FORBIDDEN_IN_PRODUCTION`]);
+    // 2026-11-28 (the user's GO 「同意上線，搬到東京」): the fixed rooms and their board, public chat
+    // and share turn are allowed in production; nothing else about them changes.
+    for (const key of Object.keys(FIXED_ROOM_SWITCHES)) expect(codes(checkMetadata([...pilotListing, { key, type: 'encrypted', target: ['production'] }], 'pilot')), key).toEqual([]);
+    expect(FORBIDDEN).not.toEqual(expect.arrayContaining(['CLASSROOM_FIXED_ROOMS']));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_PERMANENT_ENTRY']));
     expect(codes(checkMetadata([...pilotListing, { key: 'CLASSROOM_SOMETHING_NEW', type: 'sensitive', target: ['production'] }], 'pilot'))).toEqual(['error:CLASSROOM_SOMETHING_NEW:UNKNOWN_CLASSROOM_SETTING']);
     expect(codes(checkMetadata(pilotListing.filter(e => e.key !== 'CLASSROOM_SESSION_REPORTS'), 'pilot'))).toEqual(['warn:CLASSROOM_SESSION_REPORTS:RECOMMENDED_MISSING']);
   });
@@ -118,6 +121,10 @@ describe('env-check', () => {
     expect(codes(checkMetadata(pilotListing, 'lessons')).filter(c => c.endsWith(':RECORDS_OR_FILES'))).toHaveLength(9);
     expect(codes(checkMetadata([...lessonsListing, { key: 'CLASSROOM_VENDOR_DELETION', type: 'sensitive', target: ['production'] }], 'lessons'))).toEqual(['error:CLASSROOM_VENDOR_DELETION:FORBIDDEN_IN_PRODUCTION']);
     expect(codes(checkMetadata(lessonsListing.map(e => (e.key === 'ZOOM_VIDEO_SDK_KEY' ? { ...e, target: ['preview', 'production'] } : e)), 'lessons'))).toEqual(['error:ZOOM_VIDEO_SDK_KEY:NOT_PRODUCTION_ONLY']);
+    // 2026-11-28: the fixed rooms' four switches pass the lessons profile; the closed one still refuses them.
+    const roomSwitches = Object.keys(FIXED_ROOM_SWITCHES).map(key => ({ key, type: 'encrypted', target: ['production'] }));
+    expect(checkMetadata([...lessonsListing, ...roomSwitches], 'lessons')).toEqual([]);
+    expect(codes(checkMetadata([...closedListing, ...roomSwitches], 'closed'))).toEqual(Object.keys(FIXED_ROOM_SWITCHES).map(key => `error:${key}:OPENS_OR_CONFIGURES_THE_CLASSROOM`));
     // The pilot profile is unchanged by it.
     expect(checkMetadata(pilotListing, 'pilot')).toEqual([]);
     expect(() => checkMetadata(lessonsListing, 'open')).toThrow(/closed, pilot or lessons/);
@@ -131,6 +138,11 @@ describe('env-check', () => {
     expect(codes(checkValues({ ...lessonsValues, ZOOM_VIDEO_SDK_API_KEY: undefined }, { profile: 'lessons' }))).toEqual(['error:ZOOM_VIDEO_SDK_API_KEY:MISSING']);
     expect(codes(checkValues({ ...lessonsValues, CLASSROOM_TRIAL_CONSENT: '1' }, { profile: 'lessons' }))).toEqual(['error:CLASSROOM_TRIAL_CONSENT:FORBIDDEN_IN_PRODUCTION']);
     expect(codes(checkValues({ ...lessonsValues, SOMETHING_ELSE: 'x' }, { profile: 'lessons' }))).toEqual(['error:SOMETHING_ELSE:NOT_A_LESSONS_SETTING']);
+    // 2026-11-28: the fixed rooms' four switches, each exactly "on"; their recording stays refused.
+    const rooms = Object.fromEntries(Object.keys(FIXED_ROOM_SWITCHES).map(name => [name, 'on']));
+    expect(checkValues({ ...lessonsValues, ...rooms }, { profile: 'lessons' })).toEqual([]);
+    expect(codes(checkValues({ ...lessonsValues, ...rooms, CLASSROOM_ROOM_CHAT: 'off' }, { profile: 'lessons' }))).toEqual(['error:CLASSROOM_ROOM_CHAT:WRONG_VALUE']);
+    expect(codes(checkValues({ ...lessonsValues, ...rooms, CLASSROOM_FIXED_ROOM_RECORDING: 'on' }, { profile: 'lessons' }))).toEqual(['error:CLASSROOM_FIXED_ROOM_RECORDING:FORBIDDEN_IN_PRODUCTION']);
     expect(codes(checkValues(goodValues, { profile: 'lessons' })).filter(c => c.endsWith(':RECORDS_OR_FILES'))).toHaveLength(9);
     expect(checkValues(goodValues)).toEqual([]);
     expect(() => checkValues(lessonsValues, { profile: 'closed' })).toThrow(/pilot or lessons/);
