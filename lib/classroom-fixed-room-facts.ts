@@ -33,6 +33,15 @@ export function displayNameOf(events: readonly ClassroomEvent[], code: string): 
   return shownNameIsSafe(name) ? name : null;
 }
 
+// 2026-11-29 (the teacher's choice, relayed by the user: 「這個老師就覺得是很好的solution」): a fixed
+// room has a tutor link as well as the room's link. Whoever is let in with the tutor link takes part as
+// everyone else does on this site (a student's place, the same door, name and limits), but joins Zoom
+// as host or manager (role_type 1), so they can open Zoom's whiteboard and start or stop the recording.
+// Written by the server when they are let in; never shown as a label (the user, 2026-11-29).
+export const PARTICIPANT_ZOOM_HOST = "server.participant_zoom_host";
+export const zoomHostOf = (events: readonly ClassroomEvent[], code: string) =>
+  events.some((event) => event.source === "server" && event.type === PARTICIPANT_ZOOM_HOST && event.participantCode === code);
+
 // A fixed room's lesson the server ended because its time was over (the user, 2026-11-24: at most 120
 // minutes unless extended). Written on the lesson before it is cancelled, so a person's page is told
 // "the time is up" rather than "cancelled".

@@ -31,7 +31,7 @@ import type { ClassroomDrive } from "./classroom-drive";
 import { distinctName, entryNameOf, rosterNameOf } from "./classroom-names";
 import { nameKeyOf } from "./classroom-display-names";
 import type { ClassroomProvider } from "./classroom-provider";
-import { LESSON_TIME_UP, PARTICIPANT_ALIAS, PARTICIPANT_DISPLAY_NAME, roomRecordingOn } from "./classroom-fixed-room-facts";
+import { LESSON_TIME_UP, PARTICIPANT_ALIAS, PARTICIPANT_DISPLAY_NAME, PARTICIPANT_ZOOM_HOST, roomRecordingOn } from "./classroom-fixed-room-facts";
 import { changeLessonAccess, consentPolicy, forRules, PERSON_CODE, roomMayRecordNow, stopRecordingForCancelledLesson } from "./classroom-service";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
 import { personConsentProblem } from "../tools/recording-pathway/classroom/eligibility.mjs";
@@ -89,6 +89,8 @@ const remember = (store: ClassroomStore, events: ClassroomEvent[]) => store.tran
 });
 // The key goes behind #: browsers never send it to any server; the page takes it out of the address.
 const linkOf = (roomId: string, key: string) => `/classroom/r/${roomId}#k=${key}`;
+// 2026-11-29: a room's tutor link, one fact per generation, as the room's own link (server.room_link).
+const TUTOR_LINK = "server.room_tutor_link";
 // Gate B (round 10, 2026-11-22): a student's own pass for the room, also behind # (p=).
 const passLinkOf = (roomId: string, pass: string) => `/classroom/r/${roomId}#p=${pass}`;
 // Gate B: a student's code on a room's list is the code their recording consent is kept under (the
@@ -102,14 +104,18 @@ type DecisionKind = "admitted" | "declined" | "removed";
 // by the owner's word); null for an admission of a code of its own.
 type Decision = { kind: DecisionKind; at: number; actor: string; classLessonId: string | null; code: string | null; personCode: string | null; boundBy: string | null };
 // personCode/passHash: a request made with a student's own pass (Gate B); null for the room's link.
-type RoomRequest = { id: string; name: string; shown: string; ticketHash: string; at: number; generation: number; decisions: Decision[]; personCode: string | null; passHash: string | null };
+// via (2026-11-29): which of the room's links the request came by: the room's own link ("student") or
+// the tutor link ("tutor", whose holder joins Zoom as host or manager). generation is that link's.
+type RoomRequest = { id: string; name: string; shown: string; ticketHash: string; at: number; generation: number; via: LinkKind; decisions: Decision[]; personCode: string | null; passHash: string | null };
+type LinkKind = "student" | "tutor";
+type RoomLink = { generation: number; keyHash: string };
 // startedAt: when the lesson opened; endsAt: its planned end, moved by each extension (2026-11-24).
 type RoomLesson = { classLessonId: string; n: number; startedAt: number; endsAt: number; ended: boolean };
 // A student on the room's list (Gate B): their code, the first name the list gives, their pass's hash.
 type RoomMember = { code: string; name: string; passHash: string; at: number };
 // rosterSeq: how many changes the room's list has had (each change takes the next number, so of two
 // changes at the same moment one is made and the other is said as such).
-export type FixedRoom = { id: string; label: string; createdAt: number; recording: boolean; disabled: boolean; lastDisabledAt: number | null; links: { generation: number; keyHash: string }[]; lessons: RoomLesson[]; requests: RoomRequest[]; members: RoomMember[]; rosterSeq: number; settingsSeq: number } & RoomSettings;
+export type FixedRoom = { id: string; label: string; createdAt: number; recording: boolean; disabled: boolean; lastDisabledAt: number | null; links: RoomLink[]; tutorLinks: RoomLink[]; lessons: RoomLesson[]; requests: RoomRequest[]; members: RoomMember[]; rosterSeq: number; settingsSeq: number } & RoomSettings;
 // "closed": the person was waiting when the room was taken out of use (2026-11-21, round 7).
 export type RequestState = "waiting" | "admitted" | "declined" | "removed" | "expired" | "replaced" | "ended" | "closed";
 
@@ -145,6 +151,7 @@ function roomFrom(definition: ClassroomEvent, events: readonly ClassroomEvent[])
     id, label: String(definition.label), createdAt: definition.occurredAt, recording: roomRecordingOn(own), disabled: uses.length > 0 && !uses.at(-1)!.inUse,
     lastDisabledAt: uses.filter((use) => !use.inUse).at(-1)?.at ?? null,
     links: serverFacts(own, "server.room_link").map((event) => ({ generation: Number(event.generation), keyHash: String(event.keyHash) })).sort((a, b) => a.generation - b.generation),
+    tutorLinks: serverFacts(own, TUTOR_LINK).map((event) => ({ generation: Number(event.generation), keyHash: String(event.keyHash) })).sort((a, b) => a.generation - b.generation),
     lessons: serverFacts(own, "server.room_lesson").map((event) => ({
       classLessonId: String(event.classLessonId), n: Number(event.n), startedAt: event.occurredAt,
       endsAt: Math.max(Number(event.endsAt), extended.get(String(event.classLessonId)) ?? 0), ended: ended.has(String(event.classLessonId)),
@@ -153,7 +160,7 @@ function roomFrom(definition: ClassroomEvent, events: readonly ClassroomEvent[])
     settingsSeq: serverFacts(own, "server.room_settings").reduce((most, event) => Math.max(most, Number(event.seq) || 0), 0),
     requests: serverFacts(own, "server.room_request").map((event) => ({
       id: String(event.requestId), name: String(event.name), shown: String(event.shown), ticketHash: String(event.ticketHash),
-      at: event.occurredAt, generation: Number(event.generation), decisions: decisions.get(String(event.requestId)) ?? [],
+      at: event.occurredAt, generation: Number(event.generation), via: (event.via === "tutor" ? "tutor" : "student") as LinkKind, decisions: decisions.get(String(event.requestId)) ?? [],
       personCode: typeof event.personCode === "string" ? event.personCode : null, passHash: typeof event.passHash === "string" ? event.passHash : null,
     })).sort((a, b) => a.at - b.at),
     members: membersOf(own),
@@ -212,7 +219,7 @@ export function requestState(room: FixedRoom, request: RoomRequest, now: number)
   if (request.personCode) {
     const member = room.members.find((entry) => entry.code === request.personCode);
     if (!member || member.passHash !== request.passHash) return "replaced";
-  } else if (request.generation !== room.links.at(-1)?.generation) return "replaced";
+  } else if (request.generation !== (request.via === "tutor" ? room.tutorLinks : room.links).at(-1)?.generation) return "replaced";
   return now - request.at < REQUEST_TTL_MS ? "waiting" : "expired";
 }
 
@@ -221,6 +228,17 @@ export async function readRoom(store: ClassroomStore, roomId: unknown): Promise<
   if (typeof roomId !== "string" || !ROOM_ID.test(roomId)) return null;
   const definition = (await definitions(store)).find((event) => event.roomId === roomId);
   return definition ? roomFrom(definition, await store.eventsFor([roomId])) : null;
+}
+
+// Which of the room's links a key is (2026-11-29): the room's current link, its current tutor link, an
+// older one of either ("replaced": ask the teacher for the new one), or none of them (not found).
+function linkOfKey(room: FixedRoom, key: unknown): { via: LinkKind; generation: number } | "replaced" | null {
+  if (typeof key !== "string" || !key || !room.links.length) return null;
+  const keyHash = hashKey(key);
+  const student = room.links.at(-1)!, tutor = room.tutorLinks.at(-1);
+  if (keyHash === student.keyHash) return { via: "student", generation: student.generation };
+  if (tutor && keyHash === tutor.keyHash) return { via: "tutor", generation: tutor.generation };
+  return [...room.links, ...room.tutorLinks].some((link) => link.keyHash === keyHash) ? "replaced" : null;
 }
 
 const inRoom = (room: FixedRoom, now: number) => room.requests.filter((request) => requestState(room, request, now) === "admitted");
@@ -234,11 +252,10 @@ const waiting = (room: FixedRoom, now: number) => room.requests.filter((request)
 export async function roomDoorInfo({ store, roomId, key }: { store: ClassroomStore; roomId: unknown; key: unknown }) {
   if (!fixedRoomsEnabled()) return refused(404, "NOT_FOUND", "Not found");
   const room = await readRoom(store, roomId);
-  if (!room || typeof key !== "string" || !key || !room.links.length) return refused(404, "NOT_FOUND", "Not found");
-  const keyHash = hashKey(key);
-  if (keyHash !== room.links.at(-1)!.keyHash) {
-    return room.links.some((link) => link.keyHash === keyHash) ? refused(410, "LINK_REPLACED", "This link was replaced; ask your teacher for the new one") : refused(404, "NOT_FOUND", "Not found");
-  }
+  const link = room ? linkOfKey(room, key) : null;
+  if (!room || !link) return refused(404, "NOT_FOUND", "Not found");
+  if (link === "replaced") return refused(410, "LINK_REPLACED", "This link was replaced; ask your teacher for the new one");
+  // The same answer for both links: nothing on the page says which one it is (the user, 2026-11-29).
   return { status: 200, body: { ok: true, label: room.label, recorded: fixedRoomRecordingEnabled() && room.recording, disabled: room.disabled } };
 }
 
@@ -251,13 +268,11 @@ export async function requestEntry({ store, roomId, key, name, pass, now }: { st
   // is what it was before Gate B (round 10 review: the same answers with the switch off).
   if (typeof pass === "string" && pass && fixedRoomRecordingEnabled()) return requestWithPass({ store, roomId, pass, now });
   const room = await readRoom(store, roomId);
-  if (!room || typeof key !== "string" || !key || !room.links.length) return refused(404, "NOT_FOUND", "Not found");
-  const keyHash = hashKey(key);
-  if (keyHash !== room.links.at(-1)!.keyHash) {
-    // An older link of this very room is said as such (ask the teacher for the new one); a key of
-    // no link of this room is the same as no room at all.
-    return room.links.some((link) => link.keyHash === keyHash) ? refused(410, "LINK_REPLACED", "This link was replaced; ask your teacher for the new one") : refused(404, "NOT_FOUND", "Not found");
-  }
+  // An older link of this very room is said as such (ask the teacher for the new one); a key of no
+  // link of this room is the same as no room at all. The tutor link (2026-11-29) is one of the room's.
+  const link = room ? linkOfKey(room, key) : null;
+  if (!room || !link) return refused(404, "NOT_FOUND", "Not found");
+  if (link === "replaced") return refused(410, "LINK_REPLACED", "This link was replaced; ask your teacher for the new one");
   // Only someone holding the room's current link learns that it is out of use; anyone else still
   // gets "not found" above.
   if (room.disabled) return refused(409, "ROOM_DISABLED", "This classroom is not in use now; please check with your teacher");
@@ -280,7 +295,7 @@ export async function requestEntry({ store, roomId, key, name, pass, now }: { st
       if (!(await tx.insertEvent({ source: "server", type: "server.room_name_claim", lessonId: room.id, roomId: room.id, requestId, lessonNo, occurredAt: now, receivedAt: now, key: `server.room_name_claim:${room.id}:${lessonNo}:${nameKeyOf(candidate)}` }))) return false;
       return tx.insertEvent({
         source: "server", type: "server.room_request", lessonId: room.id, roomId: room.id, requestId, name: clean, shown: candidate, ticketHash: hashKey(ticket),
-        generation: room.links.at(-1)!.generation, occurredAt: now, receivedAt: now, key: `server.room_request:${room.id}:${requestId}`,
+        generation: link.generation, ...(link.via === "tutor" ? { via: "tutor" } : {}), occurredAt: now, receivedAt: now, key: `server.room_request:${room.id}:${requestId}`,
       });
     });
     if (kept) { shown = candidate; break; }
@@ -352,6 +367,7 @@ async function createRoom({ store, label, entry, actor, now }: { store: Classroo
   if ((await definitions(store)).some((event) => String(event.label).toLowerCase() === clean.toLowerCase())) return refused(409, "LABEL_TAKEN", "A room with this name exists");
   const roomId = `FR-${randomUUID().replace(/-/g, "")}`;
   const key = randomBytes(32).toString("base64url");
+  const tutorKey = randomBytes(32).toString("base64url");
   // The name decides the definition's key, so two rooms of the same name never both exist. The link
   // is written only when the definition was new (round 9: a request that lost the race for the name
   // left a link of a room that never existed).
@@ -359,10 +375,12 @@ async function createRoom({ store, label, entry, actor, now }: { store: Classroo
     if (!(await tx.insertEvent({ source: "server", type: "server.room_defined", lessonId: REGISTRY, roomId, label: clean, actor, occurredAt: now, receivedAt: now, key: `server.room_defined:${clean.toLowerCase()}` }))) return false;
     // Round 18: a room made "direct" starts with that setting (the other settings are the defaults).
     if (entry === "direct" && !(await tx.insertEvent({ source: "server", type: "server.room_settings", lessonId: roomId, roomId, ...DEFAULT_SETTINGS, entry: "direct", seq: 1, actor, occurredAt: now, receivedAt: now, key: `server.room_settings:${roomId}:1` }))) return false;
-    return tx.insertEvent({ source: "server", type: "server.room_link", lessonId: roomId, roomId, generation: 1, keyHash: hashKey(key), actor, occurredAt: now, receivedAt: now, key: `server.room_link:${roomId}:1` });
+    if (!(await tx.insertEvent({ source: "server", type: "server.room_link", lessonId: roomId, roomId, generation: 1, keyHash: hashKey(key), actor, occurredAt: now, receivedAt: now, key: `server.room_link:${roomId}:1` }))) return false;
+    // 2026-11-29: the room's tutor link, made with it (one more key, shown once like the room's).
+    return tx.insertEvent({ source: "server", type: TUTOR_LINK, lessonId: roomId, roomId, generation: 1, keyHash: hashKey(tutorKey), actor, occurredAt: now, receivedAt: now, key: `${TUTOR_LINK}:${roomId}:1` });
   });
   if (!made) return refused(409, "LABEL_TAKEN", "A room with this name exists");
-  return { status: 201, body: { ok: true, room: { id: roomId, label: clean }, link: linkOf(roomId, key) } };
+  return { status: 201, body: { ok: true, room: { id: roomId, label: clean }, link: linkOf(roomId, key), tutorLink: linkOf(roomId, tutorKey) } };
 }
 
 async function replaceLink({ store, room, actor, now }: { store: ClassroomStore; room: FixedRoom; actor: string; now: number }) {
@@ -371,6 +389,17 @@ async function replaceLink({ store, room, actor, now }: { store: ClassroomStore;
   const made = await remember(store, [{ source: "server", type: "server.room_link", lessonId: room.id, roomId: room.id, generation, keyHash: hashKey(key), actor, occurredAt: now, receivedAt: now, key: `server.room_link:${room.id}:${generation}` }]);
   if (!made) return refused(409, "CHANGED_CONCURRENTLY", "The link was just replaced by someone else; look again");
   return { status: 200, body: { ok: true, link: linkOf(room.id, key), generation } };
+}
+
+// The tutor link (2026-11-29): a new one replaces the one before at once (a person holding the old one
+// is told it was replaced); for a room made before tutor links, the first is made the same way. The
+// room's own link is not touched.
+async function replaceTutorLink({ store, room, actor, now }: { store: ClassroomStore; room: FixedRoom; actor: string; now: number }) {
+  const generation = (room.tutorLinks.at(-1)?.generation ?? 0) + 1;
+  const key = randomBytes(32).toString("base64url");
+  const made = await remember(store, [{ source: "server", type: TUTOR_LINK, lessonId: room.id, roomId: room.id, generation, keyHash: hashKey(key), actor, occurredAt: now, receivedAt: now, key: `${TUTOR_LINK}:${room.id}:${generation}` }]);
+  if (!made) return refused(409, "CHANGED_CONCURRENTLY", "The tutor link was just replaced by someone else; look again");
+  return { status: 200, body: { ok: true, tutorLink: linkOf(room.id, key), tutorGeneration: generation } };
 }
 
 // The room's lesson to let a person into: the current one, or a new one, claimed by its number first
@@ -449,7 +478,11 @@ async function admit({ store, roomId, requestId, bindTo, actor, now }: { store: 
         // themselves), already checked and made distinct in this room.
         source: "server", type: PARTICIPANT_DISPLAY_NAME, lessonId: classLessonId, participantCode: code, name: request.shown,
         occurredAt: now, receivedAt: now, key: `${PARTICIPANT_DISPLAY_NAME}:${classLessonId}:${code}:${requestId}`,
-      }],
+      }, ...(request.via === "tutor" ? [{
+        // 2026-11-29: let in with the room's tutor link: Zoom's host or a manager (role_type 1).
+        source: "server" as const, type: PARTICIPANT_ZOOM_HOST, lessonId: classLessonId, participantCode: code, requestId,
+        occurredAt: now, receivedAt: now, key: `${PARTICIPANT_ZOOM_HOST}:${classLessonId}:${code}`,
+      }] : [])],
     });
     if (result.ok) {
       if (member) {
@@ -721,7 +754,7 @@ async function removeMember({ store, room, code, actor, now }: { store: Classroo
   return { status: 200, body: { ok: true, removedMember: member.code } };
 }
 
-export const FIXED_ROOM_ACTIONS = ["create", "replace_link", "admit", "decline", "remove", "end_lesson", "extend_lesson", "set_settings", "set_recording", "disable", "enable", "add_member", "reissue_pass", "remove_member"] as const;
+export const FIXED_ROOM_ACTIONS = ["create", "replace_link", "replace_tutor_link", "admit", "decline", "remove", "end_lesson", "extend_lesson", "set_settings", "set_recording", "disable", "enable", "add_member", "reissue_pass", "remove_member"] as const;
 export type FixedRoomAction = (typeof FIXED_ROOM_ACTIONS)[number];
 // The list's actions exist only while the site may record fixed rooms; otherwise they are unknown, as
 // before Gate B (round 10 review).
@@ -742,6 +775,7 @@ export async function manageFixedRoom({ store, provider, drive, principal, actio
   const room = await readRoom(store, input.room);
   if (!room) return refused(404, "NO_SUCH_ROOM", "No such room");
   if (action === "replace_link") return replaceLink({ store, room, actor, now });
+  if (action === "replace_tutor_link") return replaceTutorLink({ store, room, actor, now });
   if (action === "end_lesson") return endLesson({ store, provider, drive, room, actor, now });
   if (action === "extend_lesson") return extendLesson({ store, room, actor, now });
   if (action === "set_settings") return setSettings({ store, room, input, actor, now });
@@ -816,7 +850,7 @@ export async function fixedRoomsView({ store, now }: { store: ClassroomStore; no
     const presentCodes = new Set(inRoom(room, now).map((request) => latestDecision(request)!.code));
     const lacking = available ? [...new Set(studentRows(row).map((entry) => entry.code))].filter((code) => consentOf(code) !== "CONSENTED") : [];
     return {
-      id: room.id, label: room.label, createdAt: iso(room.createdAt), linkGeneration: room.links.at(-1)?.generation ?? 0, capacity: room.capacity, form: room.form, minutes: room.minutes, entry: room.entry,
+      id: room.id, label: room.label, createdAt: iso(room.createdAt), linkGeneration: room.links.at(-1)?.generation ?? 0, tutorLinkGeneration: room.tutorLinks.at(-1)?.generation ?? 0, capacity: room.capacity, form: room.form, minutes: room.minutes, entry: room.entry,
       recording: {
         on: room.recording, available,
         ...(state ? {

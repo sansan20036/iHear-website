@@ -12,7 +12,7 @@ import { buildDashboard, LABELS } from "../tools/recording-pathway/classroom/liv
 // @ts-ignore - shared classroom logic, plain JavaScript.
 import { answerLost, mayHaveReachedZoom, OPERATED } from "../tools/recording-pathway/classroom/operations.mjs";
 import type { ClassroomDrive } from "./classroom-drive";
-import { displayNameOf, fixedRoomOf, roomRecordingOn, shownCodeOf, timeUpOf } from "./classroom-fixed-room-facts";
+import { displayNameOf, fixedRoomOf, roomRecordingOn, shownCodeOf, timeUpOf, zoomHostOf } from "./classroom-fixed-room-facts";
 import type { ClassroomProvider } from "./classroom-provider";
 import type { ClassroomBlock, ClassroomBlockMember, ClassroomEvent, ClassroomLesson, ClassroomStore, OperationState, RecordingFile } from "./classroom-store";
 import { fixedRoomRecordingEnabled, sessionReportsEnabled, vendorDeletionEnabled } from "./classroom-switches";
@@ -443,9 +443,13 @@ export async function joinClassroom({ store, provider, lessonId, key, sessionEma
   const rules = forRules(lesson) as ClassroomLesson;
   // New tokens lead to the room's current generation (D-1).
   const generation = roomGeneration(events);
+  // 2026-11-29: a fixed room's tutor-link participant joins Zoom as host or manager, by the server's
+  // own fact written when they were let in (never by anything a page sends).
+  const roomHost = Boolean(fixedRoomOf(events) && participant && zoomHostOf(events, participant.code));
+  const joining = roomHost ? { ...participant!, zoomHost: true } : participant!;
   const prepared = provider.prepareJoin
-    ? await provider.prepareJoin({ lesson: rules, participant: participant!, now, generation })
-    : { kind: "sdk" as const, ...provider.sessionToken({ lesson: rules, participant: participant!, now, generation }) };
+    ? await provider.prepareJoin({ lesson: rules, participant: joining, now, generation })
+    : { kind: "sdk" as const, ...provider.sessionToken({ lesson: rules, participant: joining, now, generation }) };
   // The page compares this name with the room it is in, so every SDK answer carries it.
   const token = prepared.kind === "sdk" ? { ...prepared, sessionName: prepared.sessionName ?? roomNameOf(lesson.id, generation) } : prepared;
   await store.recordJoinToken({ tokenHash: hashKey(token.token), lessonId: lesson.id, participantId: participant!.id, issuedAt: token.issuedAt, expiresAt: token.expiresAt });
@@ -475,6 +479,9 @@ export async function joinClassroom({ store, provider, lessonId, key, sessionEma
         : { kind: "sdk", token: token.token, ...(token.sessionName ? { sessionName: token.sessionName } : {}), expiresAt: new Date(token.expiresAt).toISOString() },
       // Only the tutor's page reports the vendor's session id, and only where it is confirmed.
       ...(participant!.role === "tutor" && sessionReportsEnabled() ? { sessionReports: true } : {}),
+      // 2026-11-29: this person holds Zoom's host or manager role in a fixed room (the tutor link). The
+      // page offers them Zoom's whiteboard; nothing shows a label (the user, 2026-11-29).
+      ...(roomHost ? { roomHost: true } : {}),
       // Round 3: a fixed room's lesson (the server's own scheduling fact says so). It has no tutor to
       // host it: the page offers no Zoom chat there (nobody can make it public-only), but raised hands
       // (Zoom's command channel works without a host: W1 on real Zoom, 2026-11-23; on since 11/24).

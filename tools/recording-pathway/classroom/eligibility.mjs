@@ -138,12 +138,14 @@ function refuse(problems) {
 // event can be matched to the roster without names: session_key = lessonId, user_key =
 // participantId (both at most 36 characters). cloud_recording_option 0 is the default single
 // combined video; 1 would give a file per person and needs Zoom to enable it.
+// role_type 1 (host, or manager once someone is host): a one-to-one lesson's tutor, and (2026-11-29) a
+// fixed room's tutor-link participant, whom the server marked zoomHost from its own fact.
 export function buildSessionTokenClaims({ lesson, participant, appKey, now, generation = 0 }) {
   if (String(lesson.id).length > 36 || String(participant.id).length > 36) throw new Error('identifier longer than 36 characters');
   const iat = Math.floor(now / 1000);
   const claims = {
     app_key: appKey,
-    role_type: participant.role === 'tutor' ? 1 : 0,
+    role_type: participant.role === 'tutor' || participant.zoomHost === true ? 1 : 0,
     tpc: roomNameOf(lesson.id, generation),
     version: 1,
     session_key: lesson.id,

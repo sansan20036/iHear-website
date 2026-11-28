@@ -30,6 +30,9 @@ export type ClassroomParticipant = {
   memberId?: string | null;
   active?: boolean;
   seat?: "lobby" | "assigned" | "visit" | null;
+  // 2026-11-29: a fixed room's tutor-link participant joins Zoom as host or manager. Never stored on
+  // the row: set in memory from the server's own fact (zoomHostOf) just before a token is made.
+  zoomHost?: boolean;
 };
 export type ClassroomLesson = {
   id: string;

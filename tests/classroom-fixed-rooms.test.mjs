@@ -95,6 +95,96 @@ describe("fixed classroom links", () => {
     expect((await info(r.key)).body.code).toBe("LINK_REPLACED");
   });
 
+  // 2026-11-29 (the teacher's choice, relayed by the user): each room has a tutor link as well. Its
+  // holder comes in by the same door with an English name, takes a student's place on this site, and
+  // joins Zoom as host or manager (role_type 1). Nothing on any page says which link anyone used.
+  test("FR-TUTOR-1: a new room has two links, given once and kept as hashes; both open the door with the same answer", async () => {
+    const created = await manage("create", { label: "Pair Room One" });
+    expect(created.status).toBe(201);
+    const { link, tutorLink } = created.body;
+    expect(tutorLink).toMatch(new RegExp(`^/classroom/r/${created.body.room.id}#k=[A-Za-z0-9_-]{43}$`));
+    expect(tutorLink).not.toBe(link);
+    const id = created.body.room.id;
+    const events = JSON.stringify(await store.eventsFor([id, "FR-REGISTRY"]));
+    for (const key of [keyOf(link), keyOf(tutorLink)]) expect(events).not.toContain(key);
+    const info = key => rooms.roomDoorInfo({ store, roomId: id, key });
+    expect(await info(keyOf(tutorLink))).toEqual(await info(keyOf(link)));
+    expect((await info(keyOf(tutorLink))).status).toBe(200);
+    expect((await rooms.fixedRoomsView({ store, now: START })).find(entry => entry.id === id)).toMatchObject({ linkGeneration: 1, tutorLinkGeneration: 1 });
+  });
+
+  test("FR-TUTOR-2: let in with the tutor link, a person is a student here but Zoom's host or manager (role_type 1); with the room's link, role_type 0; no label anywhere", async () => {
+    const created = await manage("create", { label: "Pair Room Two" });
+    const r = { id: created.body.room.id, key: keyOf(created.body.link) };
+    const tutorKey = keyOf(created.body.tutorLink);
+    const tina = await ask(r, "Tina", { key: tutorKey });
+    expect(tina.body).toMatchObject({ ok: true, name: "Tina" });
+    expect((await manage("admit", { room: r.id, request: tina.body.requestId })).status).toBe(200);
+    const sam = await ask(r, "Sam");
+    expect((await manage("admit", { room: r.id, request: sam.body.requestId })).status).toBe(200);
+    const lessonId = (await status(r, tina)).body.lessonId;
+    expect((await status(r, sam)).body.lessonId).toBe(lessonId);
+    const lesson = await store.lesson(lessonId);
+    expect(lesson.participants.map(person => person.role)).toEqual(["student", "student"]);
+    const events = await store.eventsFor([lessonId]);
+    const hosts = events.filter(event => event.type === "server.participant_zoom_host").map(event => event.participantCode);
+    const roomEvents = await store.eventsFor([r.id]);
+    const admitted = request => roomEvents.find(event => event.type === "server.room_decision" && event.requestId === request.body.requestId).code;
+    expect(hosts).toEqual([admitted(tina)]);
+    expect(roomEvents.find(event => event.type === "server.room_request" && event.requestId === tina.body.requestId).via).toBe("tutor");
+    expect(roomEvents.find(event => event.type === "server.room_request" && event.requestId === sam.body.requestId).via).toBeUndefined();
+    const asTutor = await join(lessonId, tina.body.ticket);
+    expect(asTutor.status).toBe(200);
+    expect(asTutor.body).toMatchObject({ role: "student", fixedRoom: true, roomHost: true });
+    expect(claimsOf(asTutor.body.session.token)).toMatchObject({ role_type: 1, cloud_recording_option: 0, session_key: lessonId });
+    const asStudent = await join(lessonId, sam.body.ticket);
+    expect(asStudent.body).toMatchObject({ role: "student", fixedRoom: true });
+    expect(asStudent.body.roomHost).toBeUndefined();
+    expect(claimsOf(asStudent.body.session.token).role_type).toBe(0);
+    expect(JSON.stringify(asTutor.body)).not.toMatch(/tutor/i);
+    expect((await view(r)).inRoom.map(person => person.name).sort()).toEqual(["Sam", "Tina"]);
+  });
+
+  test("FR-TUTOR-3: each link is replaced on its own: the old tutor link says replaced and a tutor request waiting on it ends; the room's link and its requests are untouched, and the other way round", async () => {
+    const created = await manage("create", { label: "Pair Room Three" });
+    const r = { id: created.body.room.id, key: keyOf(created.body.link) };
+    const oldTutor = keyOf(created.body.tutorLink);
+    const waitingTutor = await ask(r, "Tom", { key: oldTutor });
+    const waitingStudent = await ask(r, "Sue");
+    const replaced = await manage("replace_tutor_link", { room: r.id });
+    expect(replaced).toMatchObject({ status: 200, body: { ok: true, tutorGeneration: 2 } });
+    const newTutor = keyOf(replaced.body.tutorLink);
+    expect(newTutor).not.toBe(oldTutor);
+    const info = key => rooms.roomDoorInfo({ store, roomId: r.id, key });
+    expect((await info(oldTutor)).body.code).toBe("LINK_REPLACED");
+    expect((await ask(r, "Tom", { key: oldTutor })).body.code).toBe("LINK_REPLACED");
+    expect((await info(newTutor)).status).toBe(200);
+    expect((await info(r.key)).status).toBe(200);
+    expect((await status(r, waitingTutor)).body.state).toBe("replaced");
+    expect((await status(r, waitingStudent)).body.state).toBe("waiting");
+    expect(await manage("replace_link", { room: r.id })).toMatchObject({ status: 200 });
+    expect((await info(newTutor)).status).toBe(200);
+    expect((await info(r.key)).body.code).toBe("LINK_REPLACED");
+    expect((await view(r))).toMatchObject({ linkGeneration: 2, tutorLinkGeneration: 2 });
+    expect((await manage("replace_tutor_link", { room: r.id }, { principal: { email: "tutor@example.test", owner: false } })).body.code).toBe("OWNER_REQUIRED");
+  });
+
+  test("FR-TUTOR-4: a room made before tutor links has none (nothing but its own link opens it) until the owner makes the first", async () => {
+    const { hashKey } = await import("../lib/classroom-block-rules");
+    const id = `FR-${"7".repeat(32)}`;
+    const key = "an-older-rooms-own-key-made-before-tutor-links-0001";
+    await store.transaction(async tx => {
+      await tx.insertEvent({ source: "server", type: "server.room_defined", lessonId: "FR-REGISTRY", roomId: id, label: "Older Room", actor: OWNER.email, occurredAt: START, receivedAt: START, key: "server.room_defined:older room" });
+      return tx.insertEvent({ source: "server", type: "server.room_link", lessonId: id, roomId: id, generation: 1, keyHash: hashKey(key), actor: OWNER.email, occurredAt: START, receivedAt: START, key: `server.room_link:${id}:1` });
+    });
+    expect((await rooms.fixedRoomsView({ store, now: START })).find(entry => entry.id === id)).toMatchObject({ linkGeneration: 1, tutorLinkGeneration: 0 });
+    expect((await rooms.roomDoorInfo({ store, roomId: id, key })).status).toBe(200);
+    const first = await manage("replace_tutor_link", { room: id });
+    expect(first).toMatchObject({ status: 200, body: { tutorGeneration: 1 } });
+    expect((await rooms.roomDoorInfo({ store, roomId: id, key: keyOf(first.body.tutorLink) })).status).toBe(200);
+    expect((await rooms.roomDoorInfo({ store, roomId: id, key })).status).toBe(200);
+  });
+
   test("FR-3: a request needs the room's current link and an English name (round 18l; Chinese was allowed from round 16); a wrong key is the same as no room; the answer gives the typed name and a ticket that opens nothing yet", async () => {
     const r = await room();
     expect((await ask(r, "Kyle", { key: "not-the-key" })).body.code).toBe("NOT_FOUND");
@@ -953,7 +1043,7 @@ describe("recording in a fixed room", () => {
     // With Gate B closed the list's actions are unknown, as before round 10 (review finding 6).
     const unknown = await manage("add_member", { room: closed.id, code: "ST-closed", name: "Ann" });
     expect(unknown.body.code).toBe("INVALID_ACTION");
-    expect(unknown.body.error).toBe("Use one of: create, replace_link, admit, decline, remove, end_lesson, extend_lesson, set_settings, set_recording, disable, enable");
+    expect(unknown.body.error).toBe("Use one of: create, replace_link, replace_tutor_link, admit, decline, remove, end_lesson, extend_lesson, set_settings, set_recording, disable, enable");
     expect((await askWithPass(closed, "a".repeat(43))).status).toBe(404);
     // A pass sent with the room's current link is ignored: the request is what it was before Gate B.
     expect((await rooms.requestEntry({ store, roomId: closed.id, key: closed.key, name: "Ann", pass: "a".repeat(43), now: START })).body).toMatchObject({ ok: true, name: "Ann" });
