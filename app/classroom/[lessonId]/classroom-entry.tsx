@@ -57,7 +57,7 @@ function boardProblemText(v: (typeof vendorCopy)[keyof typeof vendorCopy], probl
   if (code === ZOOM_WHITEBOARD_SCREEN_SHARE_CONFLICT) return v.boardShareConflict;
   const words = code === ZOOM_WHITEBOARD_ACCOUNT_DISABLE ? v.boardDisabled
     : code === ZOOM_WHITEBOARD_UNSUPPORTED ? v.boardUnsupported
-      : code === ZOOM_WHITEBOARD_HOST_PRIVILEGE_REQUIRED ? v.boardHostOnly
+      : code === ZOOM_WHITEBOARD_HOST_PRIVILEGE_REQUIRED ? (anyone ? v.boardHostOnlyAny : v.boardHostOnly)
         : v.boardFailed;
   return `${words}${number}`;
 }
@@ -91,7 +91,7 @@ type Phase = "ready" | "joining" | "joined" | "blocked" | "left";
 // fixedRoom: a fixed room's lesson (round 3): no host. Everyone gets the same teaching tools as far
 // as Zoom allows an ordinary participant (D-14, 2026-11-21); chat and raised hands stay off.
 // displayName: a fixed room's recorded first name, which Zoom shows (the user, 2026-11-24); null elsewhere.
-type Joined = { provider: string; lesson: { code: string; startsAt: string; endsAt: string }; role: "tutor" | "student"; participantCode: string; sessionReports: boolean; fixedRoom: boolean; displayName: string | null; roomChannel: boolean };
+type Joined = { provider: string; lesson: { code: string; startsAt: string; endsAt: string }; role: "tutor" | "student"; participantCode: string; sessionReports: boolean; fixedRoom: boolean; roomHost: boolean; displayName: string | null; roomChannel: boolean };
 type Recording = { decided: boolean; allowed: boolean; status: string; basis: string };
 type Media = {
   available: boolean;
@@ -470,7 +470,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     const answer = await requestJoin(lessonId, joinKey);
     if (answer.ok) {
       session.current = answer.session;
-      setJoined({ provider: answer.provider, lesson: answer.lesson, role: answer.role, participantCode: answer.participantCode, sessionReports: answer.sessionReports === true, fixedRoom: answer.fixedRoom === true,
+      setJoined({ provider: answer.provider, lesson: answer.lesson, role: answer.role, participantCode: answer.participantCode, sessionReports: answer.sessionReports === true, fixedRoom: answer.fixedRoom === true, roomHost: answer.fixedRoom === true && answer.roomHost === true,
         roomChannel: answer.fixedRoom === true && !!answer.roomChannel && (answer.roomChannel.board || answer.roomChannel.chat || answer.roomChannel.turn),
         displayName: answer.fixedRoom === true && answer.displayName ? answer.displayName : null });
       setRecording(null);
@@ -625,7 +625,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     if (session.current) {
       current.join({
         sessionToken: session.current.token ?? "", sessionName: session.current.sessionName, embedUrl: session.current.embedUrl,
-        lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}),
+        lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}),
       }).catch((error: unknown) => {
         // A vendor that cannot load (the Zoom package before the trial) says "not connected".
         if (error instanceof MediaAdapterUnavailableError) setMedia((state) => ({ ...state, available: false }));
@@ -1083,7 +1083,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     setRejoining(true);
     setRejoinProblem("");
     const result = await rejoinRoom(current, () => requestJoin(lessonId, joinKey), {
-      lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}),
+      lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}),
     });
     setRejoining(false);
     // Left (or entered anew) meanwhile: this answer belongs to a room that is gone.
@@ -1259,8 +1259,14 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const roomBoard = equalTools && channel.parts?.board === true;
   const roomChat = equalTools && channel.parts?.chat === true;
   const roomTurn = equalTools && channel.parts?.turn === true;
-  const boardOnStage = roomBoard && roomBoardShown;
-  const boardTools = !roomBoard && (isTutor || (equalTools && (tools.whiteboard === true || media.whiteboard === "presenting"))) && !!adapter.current?.setWhiteboard && (zoom || !!simulator);
+  // 2026-11-29 (the teacher's choice): a fixed room's tutor-link participant is Zoom's host or a
+  // manager, so Zoom's whiteboard is theirs to open beside the room's own (the user: keep both). While
+  // Zoom's board is open it has the stage on every page; the room's own board comes back after. Only
+  // on a computer: a phone can watch Zoom's board but not draw on it (the user's test, 2026-11-28).
+  const roomHost = equalTools && joined.roomHost;
+  const zoomBoardOpen = media.whiteboard !== "none";
+  const boardOnStage = roomBoard && roomBoardShown && !zoomBoardOpen;
+  const boardTools = (!roomBoard || (roomHost && device === "desktop")) && (isTutor || (equalTools && (tools.whiteboard === true || media.whiteboard === "presenting"))) && !!adapter.current?.setWhiteboard && (zoom || !!simulator);
   // Someone else shares in Zoom (D-14: one at a time), or, with the turn, it is someone else's or
   // offered to someone else (the server's word): either keeps this page from sharing.
   const zoomShareBusy = !isTutor && equalTools && tools.share === false && media.share !== "sending";
@@ -1268,7 +1274,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const shareBusy = zoomShareBusy || turnBusy;
   const sharingNow = roomTurn ? channel.share.sharing : media.share === "sending";
   const boardBusy = !isTutor && equalTools && media.whiteboard === "viewing";
-  const canExport = !roomBoard && media.whiteboard === "presenting" && !!adapter.current?.exportWhiteboard;
+  const canExport = (!roomBoard || roomHost) && media.whiteboard === "presenting" && !!adapter.current?.exportWhiteboard;
   // Who the share can be handed to (f1's RoomTurn): the server's list of people let into the lesson
   // (channel.people: participant id and the name the server recorded); where Zoom says who is here
   // (people carry their participant id), only those. The stand-in's people are a simulation, never the
@@ -1681,11 +1687,14 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 onClick: () => void (roomTurn ? (channel.share.sharing ? channel.share.stop() : channel.share.start()) : toggleShare()),
               })}
               {roomBoard && toolButton({
-                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : v.roomBoardOpenAll,
-                pressed: boardOnStage, marks: { "data-room-board-toggle": "" }, onClick: pressBoard,
+                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: zoomBoardOpen ? v.roomBoardWhileZoom : boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : v.roomBoardOpenAll,
+                pressed: boardOnStage, disabled: zoomBoardOpen, marks: { "data-room-board-toggle": "" }, onClick: pressBoard,
               })}
               {boardTools && toolButton({
-                tool: "whiteboard", icon: "whiteboard", label: v.whiteboardShort, name: media.whiteboard === "presenting" ? v.whiteboardStop : v.whiteboard,
+                // Beside the room's own board (a fixed room's tutor-link participant) it says "Zoom".
+                tool: "whiteboard", icon: "whiteboard", label: roomBoard ? v.zoomBoardShort : v.whiteboardShort,
+                name: media.whiteboard === "presenting" ? (roomBoard ? v.zoomBoardStop : v.whiteboardStop) : (roomBoard ? v.zoomBoard : v.whiteboard),
+                ...(roomBoard ? { marks: { "data-zoom-board-toggle": "" } } : {}),
                 pressed: media.whiteboard === "presenting", disabled: !connected || boardBusy, onClick: () => void toggleBoard(),
               })}
               {features.raiseHand && isStudent && (

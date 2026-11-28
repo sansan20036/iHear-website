@@ -116,6 +116,10 @@ export type MediaJoin = {
   // tools as far as the vendor allows an ordinary participant; the adapter then tells the page what
   // that is (the "tools" event). Management stays off the page: everyone joins as a participant.
   equalTools?: boolean;
+  // 2026-11-29: in a fixed room, this person came in with the tutor link and holds Zoom's host or
+  // manager role (their token says so). Real Zoom then lets them start its whiteboard; the stand-in
+  // does the same.
+  zoomHost?: boolean;
   // A fixed room (the user, 2026-11-24): the first name the person typed, as the server checked and
   // recorded it when they were let in (e.g. "Kyle B"), shown in Zoom in place of the code. Only the
   // server's answer sets it; a one-to-one lesson or a block has none, and shows the code as before.
@@ -290,6 +294,7 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
   // D-14 (2026-11-21): a fixed room (equal tools), the played answer of Zoom on its whiteboard for an
   // ordinary participant (no until "board-for-everyone"), and the tools last told to the page.
   private equalTools = false;
+  private zoomHost = false;
   private boardForEveryone = false;
   private toolsKey = "null|null";
 
@@ -326,6 +331,7 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
     this.role = input.role;
     this.participantCode = input.participantCode;
     this.equalTools = input.equalTools === true;
+    this.zoomHost = input.zoomHost === true;
     // Joining again (after a failure) starts with the camera and microphone off, as Zoom's does: its
     // old client is released first and a new one joins (ZoomVideoSdkMediaAdapter.teardown). A
     // blocked device stays blocked.
@@ -401,13 +407,15 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
       if (this.board === "presenting") this.setBoard("none");
       return false;
     }
-    if (this.role !== "tutor" && !(this.equalTools && this.boardForEveryone && this.board !== "viewing")) return false;
+    // A fixed room: the tutor link's person (Zoom's host or a manager) or, where Zoom says so, anyone;
+    // never over someone else's board.
+    if (this.role !== "tutor" && !(this.equalTools && (this.zoomHost || this.boardForEveryone) && this.board !== "viewing")) return false;
     this.setBoard("presenting");
     return true;
   }
 
   private participantOnly() {
-    return this.equalTools && this.role !== "tutor";
+    return this.equalTools && this.role !== "tutor" && !this.zoomHost;
   }
 
   // D-14: the page is told what this person may start (fixed rooms only), as Zoom's adapter does.

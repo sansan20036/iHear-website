@@ -10,6 +10,8 @@ import { chromium, expect as playwrightExpect } from '@playwright/test';
 import { redactLinks, withoutLinkKeys, screenshotSafely, localContext, startAcademyServer } from './helpers/academy-smoke.mjs';
 
 const expect = playwrightExpect.configure({ timeout: 15_000 });
+// An Android phone's browser, as lib/classroom-capabilities.ts tells a phone (R9).
+const ANDROID_PHONE = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const secret = 'classroom-rooms-local-acceptance-only';
 const owner = 'rooms-owner@example.test';
 // Round 16: the room channel's three switches as this run was started with them (they are not set
@@ -203,7 +205,8 @@ try {
       await kyle.waitForTimeout(17_000);
       kyle.off('request', onRequest);
       expect(statusAsked).toEqual([]);
-      // One board per room: Zoom's whiteboard is never offered, whatever Zoom allows; the room's own is.
+      // The student link: Zoom's whiteboard is never offered, whatever Zoom allows; the room's own is
+      // (2026-11-29: people who come in with the room's tutor link get Zoom's too, R9).
       await play('Zoom 讓所有人開白板');
       await expect(boardButton).toHaveCount(0);
       await expect(kyle.locator('[data-room-board-toggle]')).toHaveCount(1);
@@ -400,6 +403,108 @@ try {
     await expect(card.locator('[data-room-live]')).toHaveAttribute('data-room-live', 'unavailable');
     await expect(card.locator('[data-room-live]')).toContainText('這個網站的教室沒有連到 Zoom，無法查詢。');
     await again.close();
+  });
+
+  // 2026-11-29 (the teacher's choice: two links per room): the room's tutor link. Whoever comes in with
+  // it is Zoom's host or a manager (their token says so; tests/classroom-fixed-rooms.test.mjs checks the
+  // server), and on a computer the page offers them Zoom's whiteboard beside the room's own. A
+  // student-link person never gets it, and no page in the room says 「小老師」 (the user's point 9). The
+  // stand-in plays Zoom and each page's other people are a simulation, so someone else's open Zoom
+  // board is played on Eve's page.
+  await check('R9', '小老師連結：用它進來的人在電腦上有「Zoom 白板」按鈕（手機只能看，所以沒有），學生連結進來的人沒有；Zoom 白板開著時教室白板先收起、關掉後回來；頁面沒有「小老師」字樣', async () => {
+    await admin.goto(`${origin}/admin/classrooms/rooms`);
+    await admin.locator('[data-room-direct-choice] input[type="checkbox"]').check();
+    await admin.getByLabel('教室名稱（例如 Room 1）').fill('Room T');
+    await admin.getByRole('button', { name: '建立教室' }).click();
+    await expect(admin.locator('[data-room-tutor-link] code')).toContainText('/classroom/r/FR-');
+    const studentLink = (await admin.locator('[data-room-link] code').innerText()).trim();
+    const tutorLink = (await admin.locator('[data-room-tutor-link] code').innerText()).trim();
+    await admin.getByRole('button', { name: '我已經記下連結' }).click();
+    const enter = async (options, roomLink, name) => {
+      const page = watch(await (await context(options)).newPage(), `room-t-${name}`);
+      await page.goto(roomLink);
+      await page.getByLabel(/Your English Name/).fill(name);
+      await page.getByRole('button', { name: '進入教室' }).click();
+      await expect(page).toHaveURL(new RegExp(`${origin}/classroom/L-[0-9a-f]{32}$`));
+      await page.getByRole('button', { name: '進入教室' }).click();
+      await expect(page.locator('.room2-top .classroom-room-connection')).toHaveText('已連線');
+      return page;
+    };
+    const noTutorWord = async page => {
+      expect(await page.locator('body').innerText()).not.toContain('小老師');
+      await expect(page.locator('[aria-label*="小老師"], [data-tip*="小老師"], [title*="小老師"]')).toHaveCount(0);
+    };
+    const eve = await enter({}, studentLink, 'Eve');
+    const tina = await enter({}, tutorLink, 'Tina');
+    const zoomBoard = tina.locator('[data-tool="whiteboard"]');
+    // The tutor-link person may open Zoom's board at once (Zoom's host or a manager); the student may not.
+    await expect(zoomBoard).toBeEnabled();
+    await expect(eve.locator('[data-tool="whiteboard"]')).toHaveCount(0);
+    if (ROOM_BOARD_ON) {
+      await expect(zoomBoard).toHaveAttribute('data-zoom-board-toggle', '');
+      await expect(zoomBoard).toHaveAttribute('aria-label', '開啟 Zoom 白板');
+      await expect(zoomBoard).toContainText('Zoom 白板');
+      for (const page of [tina, eve]) {
+        await expect(page.locator('[data-room-board-toggle]')).toBeEnabled();
+        await expect(page.locator('[data-room-board-stage]')).toHaveCount(1);
+      }
+    }
+    await noTutorWord(tina);
+    await noTutorWord(eve);
+    await shot(tina, 'r9-tutor-link-in-room');
+    await zoomBoard.click();
+    await expect(zoomBoard).toHaveAttribute('aria-pressed', 'true');
+    // Under the pointer right after the click, the pressed button keeps a dark colour behind its white
+    // words (2026-11-29: the hover's light colour had made them unreadable).
+    const darkness = () => zoomBoard.evaluate(element => {
+      const [r, g, b] = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number)
+        .map(value => value / 255).map(value => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    });
+    await expect.poll(darkness).toBeLessThan(0.1);
+    expect(await zoomBoard.evaluate(element => getComputedStyle(element).color)).toBe('rgb(255, 255, 255)');
+    await expect(tina.locator('.room2')).toHaveAttribute('data-zoom-board', 'on');
+    if (ROOM_BOARD_ON) {
+      // Zoom's board has the stage; the room's own waits (its button says why) and comes back after.
+      await expect(zoomBoard).toHaveAttribute('aria-label', '關閉 Zoom 白板');
+      await expect(tina.locator('[data-room-board-toggle]')).toBeDisabled();
+      await expect(tina.locator('[data-room-board-toggle]')).toHaveAttribute('aria-label', 'Zoom 白板開著時，這個白板先收起');
+      await expect(tina.locator('[data-room-board-stage]')).toHaveCount(0);
+    }
+    await shot(tina, 'r9-zoom-board-open');
+    await zoomBoard.click();
+    await expect(zoomBoard).toHaveAttribute('aria-pressed', 'false');
+    await expect(tina.locator('.room2')).toHaveAttribute('data-zoom-board', 'off');
+    if (ROOM_BOARD_ON) {
+      await expect(tina.locator('[data-room-board-toggle]')).toBeEnabled();
+      await expect(tina.locator('[data-room-board-stage]')).toHaveCount(1);
+      // Someone else's Zoom board on the student's page (played): the same, and still no Zoom button.
+      const panel = eve.locator('details.classroom-room-simulator');
+      await panel.locator('summary').click();
+      const play = name => panel.getByRole('button', { name, exact: true }).click();
+      await play('對方開啟白板');
+      await expect(eve.locator('.room2')).toHaveAttribute('data-zoom-board', 'on');
+      await expect(eve.locator('[data-room-board-toggle]')).toBeDisabled();
+      await expect(eve.locator('[data-room-board-stage]')).toHaveCount(0);
+      await expect(eve.locator('[data-tool="whiteboard"]')).toHaveCount(0);
+      await panel.locator('summary').click();
+      await noTutorWord(eve);
+      await shot(eve, 'r9-student-sees-zoom-board');
+      await panel.locator('summary').click();
+      await play('對方關閉白板');
+      await expect(eve.locator('[data-room-board-toggle]')).toBeEnabled();
+      await expect(eve.locator('[data-room-board-stage]')).toHaveCount(1);
+      await panel.locator('summary').click();
+      // A phone with the tutor link: Zoom's board is only to watch there, so no button; the room's own is.
+      const phone = await enter({ userAgent: ANDROID_PHONE, viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true }, tutorLink, 'Tim');
+      await expect(phone.locator('[data-room-board-toggle]')).toHaveCount(1);
+      await expect(phone.locator('[data-tool="whiteboard"]')).toHaveCount(0);
+      await noTutorWord(phone);
+      await shot(phone, 'r9-tutor-link-phone');
+      await phone.close();
+    }
+    await eve.close();
+    await tina.close();
   });
 
   await check('R7', '沒有對外請求，頁面沒有非預期的錯誤', async () => {

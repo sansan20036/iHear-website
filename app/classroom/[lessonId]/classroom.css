@@ -299,6 +299,10 @@
 .room2-tool:hover:not(:disabled) { background: var(--room-subtle); }
 .room2-tool[aria-pressed="true"], .room2-tool[aria-expanded="true"] { background: var(--room-accent); color: #fff; border-color: var(--room-accent); }
 .room2-tool.is-hand[aria-pressed="true"] { background: var(--room-orange); color: var(--room-accent-deep); border-color: var(--room-orange); }
+/* 2026-11-29: a pressed button stays pressed under the pointer (the hover's light colour behind its
+   white words made them unreadable right after a click). */
+.room2-tool[aria-pressed="true"]:hover:not(:disabled), .room2-tool[aria-expanded="true"]:hover:not(:disabled) { background: var(--room-accent-deep); border-color: var(--room-accent-deep); }
+.room2-tool.is-hand[aria-pressed="true"]:hover:not(:disabled) { background: var(--room-orange); border-color: var(--room-orange); }
 .room2-tool[aria-pressed="true"] .classroom-room-icon-off { stroke: #ffb4aa; }
 .room2-tool.room2-leave { background: var(--room-bad); color: #fff; border-color: var(--room-bad); }
 .room2-tool.room2-leave:hover { background: #8a1f17; }

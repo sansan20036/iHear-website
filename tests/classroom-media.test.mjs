@@ -601,3 +601,41 @@ describe("the words a fixed room shows when the entry has ended", () => {
     expect(source).toMatch(/className=\{`classroom-room-connection [^`]+`\} role="status" data-room-moves=\{roomMoves\}/);
   });
 });
+
+// 2026-11-29 (the teacher's choice: two links per room): whoever comes in with a fixed room's tutor
+// link is Zoom's host or a manager (their token's role_type 1); the stand-in lets them open Zoom's
+// whiteboard as real Zoom does, and the page hands this on when entering and on every reconnect.
+describe("a fixed room's tutor-link person (zoomHost)", () => {
+  const toolsOf = events => events.filter(event => event.type === "tools").map(({ share, whiteboard }) => ({ share, whiteboard }));
+  const boardOf = events => events.filter(event => event.type === "whiteboard").at(-1)?.state ?? "none";
+
+  test("FR-HOST-1: they may open Zoom's whiteboard at once (an ordinary participant may not), never over someone else's, and close it", async () => {
+    const host = new SyntheticMediaAdapter({ connectDelayMs: 0 });
+    const events = recorded(host);
+    await host.join({ ...joinInput, role: "student", participantCode: "TEST-MH1", equalTools: true, zoomHost: true });
+    expect(toolsOf(events)).toEqual([{ share: true, whiteboard: true }]);
+    host.simulate("remote-opens-whiteboard");
+    expect(await host.setWhiteboard(true)).toBe(false);
+    expect(boardOf(events)).toBe("viewing");
+    host.simulate("remote-closes-whiteboard");
+    expect(await host.setWhiteboard(true)).toBe(true);
+    expect(boardOf(events)).toBe("presenting");
+    expect(await host.setWhiteboard(false)).toBe(false);
+    expect(boardOf(events)).toBe("none");
+    await host.leave();
+    const plain = new SyntheticMediaAdapter({ connectDelayMs: 0 });
+    const plainEvents = recorded(plain);
+    await plain.join({ ...joinInput, role: "student", participantCode: "TEST-MS2", equalTools: true });
+    expect(toolsOf(plainEvents)).toEqual([{ share: true, whiteboard: false }]);
+    expect(await plain.setWhiteboard(true)).toBe(false);
+    await plain.leave();
+  });
+
+  test("FR-HOST-2: the page keeps it from a fixed room's join answer only, and hands it to the media adapter on entering and on every reconnect", async () => {
+    const source = await readFile("app/classroom/[lessonId]/classroom-entry.tsx", "utf8");
+    expect(source).toContain("roomHost: answer.fixedRoom === true && answer.roomHost === true,");
+    expect(source.split("...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}),").length - 1).toBe(2);
+    const client = await readFile("lib/classroom-join-client.ts", "utf8");
+    expect(client).toContain("...(data.fixedRoom === true && data.roomHost === true ? { roomHost: true } : {}),");
+  });
+});

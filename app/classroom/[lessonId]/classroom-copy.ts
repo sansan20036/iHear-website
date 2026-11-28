@@ -29,12 +29,14 @@ export const vendorCopy = {
     boardDisabled: "白板無法開啟：這個 Zoom 帳號沒有開啟白板功能，請聯絡 iHear。",
     boardUnsupported: "白板無法開啟：這台裝置或瀏覽器不支援 Zoom 白板（例如手機），請改用電腦。",
     boardHostOnly: "白板無法開啟：只有小老師（主持人）可以開啟白板。",
+    boardHostOnlyAny: "白板無法開啟：Zoom 目前只讓主持人開白板。",
     // D-14 (2026-11-21), fixed rooms: everyone shares and opens the whiteboard, one share at a time.
     shareBusy: "其他人正在分享畫面；等對方停止分享後，才能分享你的畫面。",
     // Round 16: a fixed room's own whiteboard and share turn (lib/room-channel).
     roomBoardShow: "顯示教室白板", roomBoardHide: "收起教室白板（回到畫面）",
     // Round 18m: the board open or closed for the whole room; hidden on one page only.
     roomBoardOpenAll: "開啟白板（全班一起）", roomBoardCloseAll: "關閉白板（全班一起）", roomBoardHideHere: "只在我的畫面收起",
+    roomBoardWhileZoom: "Zoom 白板開著時，這個白板先收起", zoomBoardShort: "Zoom 白板", zoomBoard: "開啟 Zoom 白板", zoomBoardStop: "關閉 Zoom 白板",
     turnBusy: "其他人正在分享畫面；等對方停止或交給你之後，才能分享你的畫面。",
     boardViewFailedAny: "有人開了白板，但這台裝置沒有成功顯示。請告訴開白板的人，改用「分享畫面」展示。",
     zoomCode: (code: number) => `（Zoom 錯誤代碼 ${code}）`,
@@ -64,10 +66,12 @@ export const vendorCopy = {
     boardDisabled: "The whiteboard could not open: the whiteboard is not enabled for this Zoom account. Please contact iHear.",
     boardUnsupported: "The whiteboard could not open: this device or browser does not support Zoom’s whiteboard (a phone, for example). Please use a computer.",
     boardHostOnly: "The whiteboard could not open: only the tutor (the host) can open the whiteboard.",
+    boardHostOnlyAny: "The whiteboard could not open: Zoom lets only the host open it right now.",
     shareBusy: "Someone else is sharing. You can share your screen once they stop.",
     // Round 16: a fixed room's own whiteboard and share turn (lib/room-channel).
     roomBoardShow: "Show the room's whiteboard", roomBoardHide: "Hide the room's whiteboard (back to the screen)",
     roomBoardOpenAll: "Open the whiteboard (for everyone)", roomBoardCloseAll: "Close the whiteboard (for everyone)", roomBoardHideHere: "Hide on my screen only",
+    roomBoardWhileZoom: "Put away while the Zoom whiteboard is open", zoomBoardShort: "Zoom board", zoomBoard: "Open the Zoom whiteboard", zoomBoardStop: "Close the Zoom whiteboard",
     turnBusy: "Someone else is sharing. You can share once they stop or hand the turn to you.",
     boardViewFailedAny: "Someone opened the whiteboard, but this device could not show it. Tell them, so they can share their screen instead.",
     zoomCode: (code: number) => ` (Zoom error code ${code})`,
@@ -97,10 +101,12 @@ export const vendorCopy = {
     boardDisabled: "白板无法打开：这个 Zoom 账号没有开启白板功能，请联系 iHear。",
     boardUnsupported: "白板无法打开：这台设备或浏览器不支持 Zoom 白板（例如手机），请改用电脑。",
     boardHostOnly: "白板无法打开：只有小老师（主持人）可以打开白板。",
+    boardHostOnlyAny: "白板无法打开：Zoom 目前只让主持人打开白板。",
     shareBusy: "其他人正在共享屏幕；等对方停止共享后，才能共享你的屏幕。",
     // Round 16: a fixed room's own whiteboard and share turn (lib/room-channel).
     roomBoardShow: "显示教室白板", roomBoardHide: "收起教室白板（回到画面）",
     roomBoardOpenAll: "开启白板（全班一起）", roomBoardCloseAll: "关闭白板（全班一起）", roomBoardHideHere: "只在我的画面收起",
+    roomBoardWhileZoom: "Zoom 白板开着时，这个白板先收起", zoomBoardShort: "Zoom 白板", zoomBoard: "开启 Zoom 白板", zoomBoardStop: "关闭 Zoom 白板",
     turnBusy: "其他人正在共享屏幕；等对方停止或交给你之后，才能共享你的屏幕。",
     boardViewFailedAny: "有人打开了白板，但这台设备没有成功显示。请告诉打开白板的人，改用“共享屏幕”展示。",
     zoomCode: (code: number) => `（Zoom 错误代码 ${code}）`,
