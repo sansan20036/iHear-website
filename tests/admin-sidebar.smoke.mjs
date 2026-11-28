@@ -14,7 +14,8 @@ const origin = `http://localhost:${port}`;
 const secret = 'isolated-admin-sidebar-smoke-test-key-never-use-in-production';
 const owner = 'sidebar-test@example.com';
 // The owner's menu in Traditional Chinese (app/admin/admin-shell.tsx), in order.
-const OWNER_MENU = ['總覽', '網站內容', 'Academy 課程頁', '首頁行事曆', '團隊名冊', '成果資料', '媒體展示', '資源管理', '回收區', '線上教室', '管理員'];
+// 2026-11-29: 固定教室 (the fixed rooms' own page) follows 線上教室.
+const OWNER_MENU = ['總覽', '網站內容', 'Academy 課程頁', '首頁行事曆', '團隊名冊', '成果資料', '媒體展示', '資源管理', '回收區', '線上教室', '固定教室', '管理員'];
 await mkdir('output/playwright', { recursive: true });
 const directory = await mkdtemp(path.resolve('output/playwright/admin-sidebar-'));
 const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', dev ? 'dev' : 'start', '--hostname', 'localhost', '--port', String(port)], {

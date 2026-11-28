@@ -20,6 +20,7 @@ import "./classrooms.css";
 
 const copy = {
   en: {
+    roomsLink: "Fixed rooms →",
     title: "Classrooms", intro: "Live state of today's one-to-one lessons. Recording and filing only count as done when the video service or P1 confirmed them.",
     synthetic: "Synthetic mode: test data only, not connected to a video service or Google Drive.", ownerOnly: "Owner access is required.",
     refreshed: "Updated", tickFailed: "The server's periodic work did not run on the last refresh; the overview may lag.",
@@ -50,6 +51,7 @@ const copy = {
     fileRoom: "room",
   },
   zhHant: {
+    roomsLink: "固定教室 →",
     title: "教室總覽", intro: "今天各堂一對一課程的即時狀態。錄影與歸檔要有視訊服務或 P1 的確認才算完成。",
     synthetic: "合成模式：只有測試資料，沒有連到視訊服務或 Google Drive。", ownerOnly: "需要擁有者權限。",
     refreshed: "更新時間", tickFailed: "上一次更新時，伺服器排程沒有執行，總覽可能落後。",
@@ -80,6 +82,7 @@ const copy = {
     fileRoom: "教室第",
   },
   zhHans: {
+    roomsLink: "固定教室 →",
     title: "教室总览", intro: "今天各堂一对一课程的实时状态。录像与归档要有视频服务或 P1 的确认才算完成。",
     synthetic: "合成模式：只有测试数据，没有连接到视频服务或 Google Drive。", ownerOnly: "需要所有者权限。",
     refreshed: "更新时间", tickFailed: "上一次更新时，服务器的定时作业没有执行，总览可能滞后。",
@@ -323,7 +326,8 @@ export default function ClassroomsPage() {
   return (
     <section className="admin-page classroom-overview">
       <header className="admin-page-head">
-        <div><h1>{text.title}</h1><p>{text.intro}</p></div>
+        {/* 2026-11-29 (the user could not find the fixed rooms): their own page, one press away. */}
+        <div><h1>{text.title}</h1><p>{text.intro}</p><p><a className="admin-button secondary" href="/admin/classrooms/rooms" data-rooms-link>{text.roomsLink}</a></p></div>
         <p className="admin-muted">{text.refreshed}: {refreshedAt ? stamp(refreshedAt) : "—"}<br />{text.houseTimes}</p>
       </header>
       {overview?.mode === "synthetic" && <p className="classroom-synthetic" role="note">{text.synthetic}</p>}

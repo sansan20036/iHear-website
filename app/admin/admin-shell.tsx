@@ -34,10 +34,13 @@ function ShellContent({ children }: { children: React.ReactNode }) {
   // The classroom overview is owner-only and, like the Academy pages, has no Simplified form.
   // The label must not contain 總覽, which names the overview link above.
   const classrooms = locale === "en" ? "Classrooms" : "線上教室";
+  // 2026-11-29 (the user: the fixed rooms' page could not be found; no link led to it): the fixed
+  // rooms' own page, owner-only like the overview. Its label must not contain 線上教室.
+  const rooms = locale === "en" ? "Fixed rooms" : "固定教室";
   const links = [
     ["/admin", text.overview, "⌂"], ["/admin/content", text.content, "✎"], ["/admin/academy", academy, "$"], ["/admin/calendar", calendar, "📅"], ["/admin/team", text.team, "👥"],
     ["/admin/impact", text.impact, "▥"], ["/admin/media", text.media, "▧"], ["/admin/resources", text.resources, "☷"], ["/admin/trash", text.trash, "♲"],
-    ...(principal.role === "owner" ? [["/admin/classrooms", classrooms, "▶"], ["/admin/admins", text.admins, "⚙"]] : []),
+    ...(principal.role === "owner" ? [["/admin/classrooms", classrooms, "▶"], ["/admin/classrooms/rooms", rooms, "▣"], ["/admin/admins", text.admins, "⚙"]] : []),
   ];
   const go = (href: string) => { setOpen(false); navigate(href); };
   return (

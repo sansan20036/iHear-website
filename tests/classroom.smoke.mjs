@@ -110,6 +110,9 @@ try {
     await expect(admin.getByRole('note')).toContainText('合成模式');
     await expect(admin.locator('.admin-sidebar nav button', { hasText: '線上教室' })).toHaveCount(1);
     await expect(admin.locator('.admin-sidebar nav button', { hasText: '總覽' })).toHaveCount(1);
+    // 2026-11-29: the fixed rooms' page is one press away, from the menu and from the overview.
+    await expect(admin.locator('.admin-sidebar nav button', { hasText: '固定教室' })).toHaveCount(1);
+    await expect(admin.locator('[data-rooms-link]')).toHaveAttribute('href', '/admin/classrooms/rooms');
     const added = await admin.evaluate(async email => (await fetch('/api/admin/accounts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) })).status, editor);
     expect(added).toBe(201);
     const editorContext = await context({ email: editor });
@@ -117,6 +120,7 @@ try {
     await editorPage.goto(`${origin}/admin/classrooms`);
     await expect(editorPage.getByText('需要擁有者權限。')).toBeVisible();
     await expect(editorPage.locator('.admin-sidebar')).not.toContainText('線上教室');
+    await expect(editorPage.locator('.admin-sidebar')).not.toContainText('固定教室');
     const overview = await editorPage.evaluate(async () => (await fetch('/api/admin/classrooms')).status);
     expect(overview).toBe(403);
     await editorContext.close();
