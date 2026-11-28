@@ -723,6 +723,10 @@ test('CL-VIEW: one page closes the board for the room: every page hears it, and 
   const a = w.page('P-1'), b = w.page('P-2');
   a.client.start(); b.client.start();
   await w.advance(200);
+  // A board begins closed (2026-11-29); one page opens it for the room, every page follows.
+  assert.deepEqual([a.client.view().board.open, b.client.view().board.open], [false, false]);
+  a.client.openBoard(true);
+  await w.advance(1500);
   assert.deepEqual([a.client.view().board.open, b.client.view().board.open], [true, true]);
   draw(a.client, [[10, 10], [20, 20]]);
   a.client.openBoard(false);
@@ -752,13 +756,14 @@ test('CL-NEWS: told there is news, a quiet page asks at once; only a change of i
   a.client.start(); b.client.start();
   await w.advance(30_000);
   assert.deepEqual(told, { 'P-1': 0, 'P-2': 0 }, 'asking is not news: nobody is told');
-  // The room is quiet (one request every 5 seconds). One page closes the board: the other hears within a second.
+  // The room is quiet (one request every 5 seconds). One page opens the board (it begins closed since
+  // 2026-11-29): the other hears within a second.
   let seenAt = null;
   b.hooks.changed = what => { if (what.board && seenAt === null) seenAt = w.clock.now; };
   const closedAt = w.clock.now;
-  a.client.openBoard(false);
+  a.client.openBoard(true);
   await w.advance(2_000);
-  assert.equal(b.client.view().board.open, false);
+  assert.equal(b.client.view().board.open, true);
   assert.ok(seenAt - closedAt <= 300, `seen ${seenAt - closedAt} ms after it was closed`);
   assert.equal(told['P-1'], 1);
   assert.equal(told['P-2'], 0, 'hearing news is not news');

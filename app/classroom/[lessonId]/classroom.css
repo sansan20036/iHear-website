@@ -465,6 +465,12 @@ body:has(.classroom-room) > :is(.site-theme-trigger, .ihear-layout-trigger, .ihe
    in place, hidden, so Zoom keeps drawing into it); the room's chat fills its tab; who holds the turn. */
 .room2 .classroom-vendor-stage[hidden] { display: none; }
 .room2-room-board { min-height: 0; height: 100%; color: initial; }
+/* 2026-11-29: the room's own board and Zoom's part of the stage share the stage's one cell; the board on
+   top, Zoom's part laid out underneath at its size and not seen (data-covered), so a Zoom whiteboard or
+   shared screen begins at the size it keeps. */
+.room2-stage > .room2-room-board, .room2-stage > .classroom-vendor-stage { grid-row: 2; grid-column: 1; }
+.room2-stage > .room2-room-board { position: relative; z-index: 1; }
+.room2 .classroom-vendor-stage[data-covered] { visibility: hidden; }
 /* Round 17: under 1024 px the stage's rows are auto: the board's frame gives its own height there. */
 @media (max-width: 1023px) { .room2-room-board { height: auto; } }
 .room2-tabpanel.room2-room-chat { overflow: hidden; grid-template-rows: minmax(0, 1fr); align-content: stretch; }

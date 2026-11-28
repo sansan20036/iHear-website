@@ -185,9 +185,13 @@ try {
     }
     const mount = people.Kyle.page.locator('[data-room-channel]');
     await expect(mount, 'the classroom page of this build mounts the room channel (a private mount stands in until the real one exists)').toBeVisible();
+    // 2026-11-29 (the user: 「一進來先不要開白板，用 Zoom 白板」): the room's board begins closed; one press
+    // opens it for the room, and every page shows it.
+    await expect(people.Kyle.page.locator(PAGE.boardStage)).toHaveCount(0);
+    await showBoard(people.Kyle.page);
     for (const { page } of Object.values(people)) {
       await expect(page.locator('[data-room-channel]')).toHaveAttribute('data-you', /^P-[0-9a-f]{32}$/);
-      await expect(board(page)).toBeVisible();
+      await expect(board(page)).toBeVisible({ timeout: 15_000 });
       await expect(page.locator(PAGE.boardStage)).toHaveCount(1);
       await openPanel(page, 'chat');
       await expect(page.locator('[data-room-chat]')).toBeVisible();

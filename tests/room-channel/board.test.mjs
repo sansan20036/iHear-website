@@ -327,7 +327,9 @@ test('RB-VIEW: open or closed for the room: in form, in the order, in the pictur
   assert.equal(invalidRequest({ kind: 'view', op: 'v1', open: 'yes' }), 'OPEN');
   assert.equal(invalidRequest({ kind: 'view', op: 'v1' }), 'FIELDS');
   assert.equal(invalidRequest({ kind: 'view', op: 'v1', open: false, extra: 1 }), 'FIELDS');
-  assert.equal(snapshot(fresh(), T0).open, true);
+  // A board begins closed (2026-11-29, the user: 「一進來先不要開白板」); one kept before the field reads as open.
+  assert.equal(snapshot(fresh(), T0).open, false);
+  assert.equal(snapshot({ ...fresh(), open: undefined }, T0).open, true);
   const { state, answers, now } = run(fresh(), [
     ['P-1', stroke('a', 0, [[1, 1], [2, 2]], { done: true })],
     ['P-2', view(false)],

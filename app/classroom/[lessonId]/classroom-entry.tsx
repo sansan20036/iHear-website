@@ -378,7 +378,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // The room's board on this page's stage (each page chooses; it starts shown). Someone else's share
   // coming in puts the share first; when it ends the board comes back by itself, unless the person
   // pressed the board button meanwhile (then their choice stays).
-  const [roomBoardShown, setRoomBoardShown] = useState(true);
+  // 2026-11-29: hidden until the room's board is open (a board begins closed).
+  const [roomBoardShown, setRoomBoardShown] = useState(false);
   // Round 18f: the online test site's video check, and "fill" off for this page (never on the live site).
   const testTools = useMemo(() => testToolsAllowed(), []);
   const tileCanvasOn = useMemo(() => zoomTileCanvasChoice(device !== "desktop"), [device]);
@@ -1545,7 +1546,11 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
               </div>
             </div>
             {boardOnStage && <div className="room2-room-board" data-room-board-stage><RoomBoard channel={channel} locale={locale} /></div>}
-            <div className={`classroom-vendor-stage ${provider}`} ref={vendorStage} data-provider={provider} hidden={boardOnStage} />
+            {/* 2026-11-29 (the sitting at 05:19, as R27/R28 on 11/28): the room's board covers Zoom's part of
+                the stage, which stays laid out at its size underneath (data-covered), never display: none: a
+                Zoom whiteboard started (or watched) in a container that got its size only afterwards sent
+                its first picture and nothing more, to the other pages and the recording alike. */}
+            <div className={`classroom-vendor-stage ${provider}`} ref={vendorStage} data-provider={provider} {...(boardOnStage ? { "data-covered": "" } : {})} />
             {simulator && mode === "share" && <p className="room2-simulated">{text.simulatedShare}</p>}
             {reading && device !== "desktop" && <p className="room2-reading-tip">{text.readingTip}</p>}
             {simulator && mode === "board" && <p className="room2-simulated">{text.simulatedBoard}</p>}
@@ -1738,7 +1743,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 onClick: () => void (roomTurn ? (channel.share.sharing ? channel.share.stop() : channel.share.start()) : toggleShare()),
               })}
               {roomBoard && toolButton({
-                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: zoomBoardOpen ? v.roomBoardWhileZoom : boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : v.roomBoardOpenAll,
+                // 2026-11-29: where the room records, opening it says this board is not in the recording.
+                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: zoomBoardOpen ? v.roomBoardWhileZoom : boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : roomRecords ? v.roomBoardOpenAllUnrecorded : v.roomBoardOpenAll,
                 pressed: boardOnStage, disabled: zoomBoardOpen, marks: { "data-room-board-toggle": "" }, onClick: pressBoard,
               })}
               {boardTools && toolButton({

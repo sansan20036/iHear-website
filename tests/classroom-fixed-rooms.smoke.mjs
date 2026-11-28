@@ -210,7 +210,15 @@ try {
       await play('Zoom 讓所有人開白板');
       await expect(boardButton).toHaveCount(0);
       await expect(kyle.locator('[data-room-board-toggle]')).toHaveCount(1);
+      // 2026-11-29 (the user: 「一進來先不要開白板，用 Zoom 白板」): the room's board begins closed; a press
+      // opens it for the room. It covers Zoom's part of the stage, which is never display: none (a Zoom
+      // whiteboard started in a container sized only afterwards sent its first picture only).
+      await expect(kyle.locator('[data-room-board-stage]')).toHaveCount(0);
+      await expect(kyle.locator('[data-room-board-toggle]')).toHaveAttribute('aria-label', '開啟白板（全班一起）');
+      await kyle.locator('[data-room-board-toggle]').click();
       await expect(kyle.locator('[data-room-board-stage]')).toHaveCount(1);
+      await expect(kyle.locator('.classroom-vendor-stage')).toHaveAttribute('data-covered', '');
+      await expect(kyle.locator('.classroom-vendor-stage[hidden]')).toHaveCount(0);
       await shot(kyle, 'r3b-room-board');
     } else {
     await play('Zoom 讓所有人開白板');
@@ -444,10 +452,14 @@ try {
       await expect(zoomBoard).toHaveAttribute('data-zoom-board-toggle', '');
       await expect(zoomBoard).toHaveAttribute('aria-label', '開啟 Zoom 白板');
       await expect(zoomBoard).toContainText('Zoom 白板');
+      // The room's board begins closed (2026-11-29); Eve opens it for the room and both pages show it.
       for (const page of [tina, eve]) {
         await expect(page.locator('[data-room-board-toggle]')).toBeEnabled();
-        await expect(page.locator('[data-room-board-stage]')).toHaveCount(1);
+        await expect(page.locator('[data-room-board-stage]')).toHaveCount(0);
       }
+      await eve.locator('[data-room-board-toggle]').click();
+      for (const page of [tina, eve]) await expect(page.locator('[data-room-board-stage]')).toHaveCount(1);
+      await expect(tina.locator('.classroom-vendor-stage')).toHaveAttribute('data-covered', '');
     }
     await noTutorWord(tina);
     await noTutorWord(eve);
@@ -470,6 +482,8 @@ try {
       await expect(tina.locator('[data-room-board-toggle]')).toBeDisabled();
       await expect(tina.locator('[data-room-board-toggle]')).toHaveAttribute('aria-label', 'Zoom 白板開著時，這個白板先收起');
       await expect(tina.locator('[data-room-board-stage]')).toHaveCount(0);
+      // Zoom's part of the stage is not covered while its board is open.
+      await expect(tina.locator('.classroom-vendor-stage[data-covered]')).toHaveCount(0);
     }
     await shot(tina, 'r9-zoom-board-open');
     await zoomBoard.click();
