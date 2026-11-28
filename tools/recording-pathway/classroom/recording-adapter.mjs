@@ -31,6 +31,10 @@ export const VENDORS = Object.freeze({
   // Zoom Video SDK cloud recording types; the combined screen-and-speaker view is the lesson video.
   'zoom-video-sdk': vendor('', {
     shared_screen_with_speaker_view: 'composite',
+    // 2026-11-29: the gallery layouts too, should the account's recording layout be changed to them
+    // (the plan's step 5). With two layouts on at once, each video of a recording is filed.
+    shared_screen_with_gallery_view: 'composite',
+    gallery_view: 'composite',
     audio_only: 'audio',
     chat_file: 'chat',
     audio_transcript: 'transcript',

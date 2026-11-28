@@ -416,7 +416,9 @@ export async function fileRecording({ store, drive, download, job, leaseVersion,
   // A block's room (P3-Multi, section 9): <parent>/<students>/<tutors>/, the parts of its own name.
   // A fixed room's lesson (round 3: no tutor): <month>/<room>/, the room being its name's first part.
   const fixedRoom = !lesson?.blockId && lesson && !lesson.participants.some(entry => entry.role === 'tutor');
-  const folderPath = quarantine ? [QUARANTINE_FOLDER] : lesson.blockId ? blockFolderPath(record.plannedName) : fixedRoom ? [Core.monthlyFolderName(lesson.date), String(record.plannedName).split('_')[0]] : [Core.monthlyFolderName(lesson.date), lessonFolderName(lesson)];
+  // A fixed room's name says its room second since 2026-11-29 ("<date>_<room>_<time>_第<n>段"), first before.
+  const roomPart = name => { const parts = String(name).split('_'); return /^\d{4}-\d{2}-\d{2}$/.test(parts[0]) ? parts[1] : parts[0]; };
+  const folderPath = quarantine ? [QUARANTINE_FOLDER] : lesson.blockId ? blockFolderPath(record.plannedName) : fixedRoom ? [Core.monthlyFolderName(lesson.date), roomPart(record.plannedName)] : [Core.monthlyFolderName(lesson.date), lessonFolderName(lesson)];
 
   // Already uploaded, for example by a worker that was stopped after its upload but before
   // writing to the database: adopt that copy, upload nothing.

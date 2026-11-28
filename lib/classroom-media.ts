@@ -57,6 +57,9 @@ export type MediaEvent =
   // now by the vendor's own answer, told when it changes. Sharing a screen, and opening the
   // whiteboard; null: not known (not connected yet, or the vendor gave no answer).
   | { type: "tools"; share: boolean | null; whiteboard: boolean | null; at: number }
+  // 2026-11-29: Zoom's own word on the session's cloud recording (every page in the session hears it),
+  // when it joins and each time it changes. Shown on a fixed room's badge; never reported to iHear.
+  | { type: "cloud-recording"; state: "recording" | "paused" | "stopped"; at: number }
   // This page's person is in the room from `count` other pages or devices as well (2026-11-19: on
   // the production site the tutor was in one lesson up to three times at once, and the student saw
   // and heard a different one than the tutor was using). Told when the count changes; 0 when gone.
@@ -709,6 +712,8 @@ export type ZoomClient = {
   getAllUser(): ZoomParticipant[];
   // Video SDK 2.6.0: SessionInfo.sessionId, Zoom's id for the session joined.
   getSessionInfo?(): { sessionId?: string } | null;
+  // 2026-11-29: the session's cloud recording as Zoom says it ("Recording", "Paused", "Stopped", …).
+  getRecordingClient?(): { getCloudRecordingStatus?(): string } | null;
   on(event: string, handler: (payload: unknown) => void): void;
   off(event: string, handler: (payload: unknown) => void): void;
 };
@@ -1143,6 +1148,9 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
         }
         this.fromZoom("microphone", { state: "failed", problem: "autoplay" });
       });
+      // 2026-11-29: Zoom's word on the cloud recording (the SDK gives the status itself; older ones an
+      // object with it).
+      listen("recording-change", (payload) => this.cloudRecording(typeof payload === "string" ? payload : (payload as { state?: string })?.state));
       listen("device-permission-change", (payload) => {
         const { name, state } = (payload ?? {}) as { name?: string; state?: string };
         if ((name === "camera" || name === "microphone") && state === "denied") this.fromZoom(name, { state: "denied" });
@@ -1163,6 +1171,7 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       // SDK without it (or an empty id) just says nothing.
       const sessionId = client.getSessionInfo?.()?.sessionId;
       if (typeof sessionId === "string" && sessionId) this.emit({ type: "session", sessionId, at: this.now() });
+      try { this.cloudRecording(client.getRecordingClient?.()?.getCloudRecordingStatus?.()); } catch { /* not said yet */ }
       // The tutor's page (the session's host) lets everyone chat to everyone, but nobody privately.
       // Not waited for: a chat setting never holds up the lesson.
       if (input.role === "tutor") void Promise.resolve().then(() => zoom.getChatClient?.().setPrivilege(CHAT_PUBLIC_ONLY)).catch(() => undefined);
@@ -1186,6 +1195,12 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       }
       throw error;
     }
+  }
+
+  // 2026-11-29: Zoom's cloud recording status, told to the page when it is one of the three it can show.
+  private cloudRecording(status: unknown) {
+    const state = ({ Recording: "recording", Paused: "paused", Stopped: "stopped" } as Record<string, "recording" | "paused" | "stopped">)[String(status)];
+    if (state) this.emit({ type: "cloud-recording", state, at: this.now() });
   }
 
   async leave() {

@@ -54,6 +54,9 @@ export type PreparedJoin =
 // sessions, the participant ids (our ids, the token's user_key) of the people still in them, and how
 // many people in them carry no id of ours.
 export type ProviderLivePeople = { sessions: number; userKeys: string[]; others: number };
+// 2026-11-29: one live session of a lesson by the vendor's word: its id, its name (the room it is, D-1)
+// and when it started, when the vendor said.
+export type ProviderLiveSession = { id: string; name: string | null; startedAt: number | null };
 
 export type ClassroomProvider = {
   name: MediaProviderName;
@@ -76,6 +79,10 @@ export type ClassroomProvider = {
   // Who is in the lesson's room now, asked of the vendor (read only). null: it could not be asked now;
   // absent: the vendor cannot say (the synthetic stand-in).
   livePeople?(lesson: ClassroomLesson): Promise<ProviderLivePeople | null>;
+  // 2026-11-29 (fixed rooms, notice only): the lesson's live sessions, asked of the vendor (read only),
+  // so the server knows them with no webhook and no tutor's page (lookAtFixedRoom). null: it could not
+  // be asked now; absent: the vendor cannot say (the synthetic stand-in).
+  liveSessions?(lesson: ClassroomLesson): Promise<ProviderLiveSession[] | null>;
   // Whether a session id the tutor's page reported is really this lesson's session.
   verifySession?(lesson: ClassroomLesson, sessionId: string): Promise<SessionCheck>;
   // One byte range [start, end) of a finished recording; the filing worker moves it in chunks.

@@ -130,6 +130,10 @@ function analyze(lesson, events, now) {
     completedAt: null, filings: new Map(), retention: new Map(), partOrderAt: null, refusedAt: null, sessionRejectedAt: null, lastSnapshotAt: null, snapshotPresent: new Set(), performed: new Set(),
     // Cancelled: the lesson's own flag, and the recorded cancellation (with its time) once stored.
     cancelledFlag: lesson.cancelled === true, cancellation: null,
+    // 2026-11-29 (notice only): a fixed room recorded with a notice, no consent of anyone's own
+    // (forRules sets noticeOnly); its lesson's ordinary end (server.lesson_ended), and each room
+    // host's start or stop (server.room_recording_host), in order.
+    noticeOnly: lesson.fixedRoom === true && lesson.noticeOnly === true, normalEnd: null, hostRecording: [],
     // The vendor sessions this lesson is known to have run in (trusted facts only), by id: when
     // each became known, its name and generation, whether it ended, and who is in it (G-1/G-3/G-5).
     known: new Map(),
@@ -279,6 +283,15 @@ function analyze(lesson, events, now) {
       case 'server.lesson_cancelled':
         if (!f.cancellation) f.cancellation = { at };
         break;
+      // 2026-11-29: a fixed room's lesson ended the ordinary way (the owner's "end this lesson", or its
+      // time): its closing is a lesson's end, never a protective cancellation.
+      case 'server.lesson_ended':
+        if (!f.normalEnd) f.normalEnd = { at };
+        break;
+      // 2026-11-29: a room host's word on the recording (on or off), from the classroom page.
+      case 'server.room_recording_host':
+        if (typeof event.on === 'boolean') f.hostRecording.push({ on: event.on, at });
+        break;
       case 'server.start_requested':
         f.startRequests.push({ attempt: event.attempt, at, key: String(event.key ?? ''), generation: Number(event.generation) || 0 });
         break;
@@ -351,6 +364,10 @@ function analyze(lesson, events, now) {
   // or refuse yet (G1): recording may be on in its session.
   f.unresolvedStarts = [...f.operations.values()].filter(op => op.action === 'START_RECORDING'
     && ['IN_FLIGHT', 'UNCERTAIN', 'UNKNOWN'].includes(op.state) && !f.performed.has(String(op.operation)));
+  // 2026-11-29: a lesson that ended the ordinary way is closed with the lesson's flag, which then is no
+  // cancellation: no protective stop; its recording stops at the end and is filed as usual. A
+  // cancellation stored as such (the owner's cancel, an earlier rule) still is one.
+  if (f.normalEnd && !f.cancellation) f.cancelledFlag = false;
   decideRoomRecording(f);
   const sessions = [...f.sessions.values()];
   f.lastSessionEnd = sessions.reduce((value, entry) => (entry.endedAt == null ? value : latest(value, entry.endedAt)), null);
@@ -391,6 +408,10 @@ function analyze(lesson, events, now) {
     sessions: [...f.known.values()].map(entry => ({ id: entry.id, generation: entry.generation, live: entry.endedAt == null, endedAt: entry.endedAt, capture: sessionCapture(f, entry) })),
     // Recording in the current room after a move (null before any move).
     roomRecording: roomRecordingOf(f, { phase, now, endStopAt: end + TIMING.lessonEndStopMs }),
+    // 2026-11-29 (notice only): a room host's last word on the recording (on or off, with its time),
+    // and the lesson's ordinary end; null when there is none.
+    hostRecording: f.hostRecording.at(-1) ?? null,
+    normalEnd: f.normalEnd ? { at: f.normalEnd.at } : null,
     anomalies,
     dataState: { value: errors ? 'ANOMALY' : quiet || waiting || inferred || overdue ? 'DELAYED' : 'REALTIME', lastConfirmedAt: f.lastConfirmedAt },
   };
@@ -418,7 +439,9 @@ function decideRoomRecording(f) {
   const latestOf = list => list.reduce((best, entry) => (!best || entry.at >= best.at ? entry : best), null);
   const g = f.currentGeneration;
   f.baseDecision = latestOf(f.decisions.filter(entry => entry.generation === 0));
-  f.recordedBefore = g > 0 && (f.recording.some(fact => fact.status === 'Recording' && fact.at < f.rotatedAt)
+  // 2026-11-29: a notice-only fixed room has no consent to cover, so a move never waits for an
+  // owner's authorization: the new room records as the first did, from its second person.
+  f.recordedBefore = g > 0 && !f.noticeOnly && (f.recording.some(fact => fact.status === 'Recording' && fact.at < f.rotatedAt)
     || f.startResponses.some(response => response.ok && response.at < f.rotatedAt));
   f.resumeAt = g > 0 ? latestOf(f.resumes.filter(entry => entry.generation === g && entry.at >= f.rotatedAt))?.at ?? null : null;
   // From when the current room's check counts: from the move (A) or the owner's authorization
@@ -977,13 +1000,15 @@ export function planActions(lesson, events, now) {
   // people confirmed in it (the decision has already checked everyone's consent and the switches).
   const studentsHere = state.attendance.filter(entry => entry.role === 'student' && entry.status === 'PRESENT' && entry.basis === 'confirmed').length;
   const peopleHere = lesson.fixedRoom === true ? studentsHere >= 2 : tutor?.status === 'PRESENT' && tutor.basis === 'confirmed' && studentHere;
-  const endStopAt = toMs(lesson.endsAt) + TIMING.lessonEndStopMs;
+  // A lesson ended the ordinary way (2026-11-29) is over from that moment.
+  const endStopAt = f.normalEnd ? Math.min(toMs(lesson.endsAt) + TIMING.lessonEndStopMs, f.normalEnd.at) : toMs(lesson.endsAt) + TIMING.lessonEndStopMs;
   // A cancelled lesson whose cancellation is not stored yet (the request that cancelled it
   // failed to store it, or another path set the flag): store it now, with the time it was found.
   // Its key is the one P3's cancel uses, so it is stored once whichever comes first.
   if (f.cancelledFlag && !f.cancellation) want(cancellationKey(id), 'RECORD_CANCELLATION');
   const cancelled = Boolean(f.cancellation || f.cancelledFlag);
-  if (f.currentGeneration) planRoomStart({ lesson, f, state, want, now, endStopAt, cancelled });
+  if (f.noticeOnly) planNoticeStart({ lesson, f, state, want, now, endStopAt, cancelled });
+  else if (f.currentGeneration) planRoomStart({ lesson, f, state, want, now, endStopAt, cancelled });
   else if (f.eligibility?.eligible === true && !f.withdrawal && !f.emergency && !cancelled && now < endStopAt
     && live && peopleHere) {
     const attempt = f.startRequests.length ? Math.max(...f.startRequests.map(request => request.attempt)) : 0;
@@ -1093,6 +1118,26 @@ export function planActions(lesson, events, now) {
     if (now >= endStopAt + TIMING.stopRetryMs) want(`stop:${id}:lesson_end:2`, 'STOP_RECORDING', { reason: 'lesson_end', attempt: 2, channels: ['rest'], targets: capturingIds });
     if (now >= endStopAt + TIMING.endSessionMs) want(`end:${id}:lesson_end`, 'END_SESSION', { reason: 'lesson_end', targets: capturingIds });
   }
+  // 2026-11-29 (notice only): a lesson ended the ordinary way ends all its sessions (everyone leaves,
+  // as the owner asked or the time says): at once where nothing may be recording; a session that may
+  // be recording is ended by the rule above, 60 seconds after its stop.
+  if (f.normalEnd && !trigger) {
+    for (const entry of liveNow) {
+      if (captureOnIn(f, entry) || f.endAttempts.some(attempt => attempt.targets?.length !== 0 && reached(attempt, entry.id))) continue;
+      want(`end:${id}:lesson_end@${entry.id}`, 'END_SESSION', { reason: 'lesson_end', targets: [entry.id] });
+    }
+  }
+  // 2026-11-29 (notice only): a room host stopped the recording: each live session that may be
+  // recording is asked to stop, again after 30 seconds; nothing starts again until a room host
+  // starts it (planNoticeStart).
+  const hostWord = f.hostRecording.at(-1);
+  if (f.noticeOnly && hostWord && !hostWord.on && !trigger) {
+    const hostTargets = liveNow.filter(entry => captureOnIn(f, entry)).map(entry => entry.id);
+    if (hostTargets.length) {
+      want(`stop:${id}:host_stop:${hostWord.at}:1`, 'STOP_RECORDING', { reason: 'host_stop', attempt: 1, channels: ['rest'], targets: hostTargets });
+      if (now >= hostWord.at + TIMING.stopRetryMs) want(`stop:${id}:host_stop:${hostWord.at}:2`, 'STOP_RECORDING', { reason: 'host_stop', attempt: 2, channels: ['rest'], targets: hostTargets });
+    }
+  }
   if (lesson.blockId && now >= toMs(lesson.endsAt) + TIMING.blockCleanupMs && liveNow.length) {
     want(`end:${id}:block_over`, 'END_SESSION', { reason: 'block_over', targets: liveNow.map(entry => entry.id) });
   }
@@ -1107,7 +1152,9 @@ export function planActions(lesson, events, now) {
   }
   // Round 3: a fixed room (no tutor): once fewer than two people have been in it for 5 minutes, its
   // recording stops (the session itself goes on: the people may still be talking).
-  if (lesson.fixedRoom === true && live && captureMayBeOn(f) && studentsHere < 2) {
+  // Not where the room records with a notice (2026-11-29): its recording goes on until everyone has
+  // left (Zoom ends the session), a room host stops it or the lesson ends, so one class is one part.
+  if (lesson.fixedRoom === true && !f.noticeOnly && live && captureMayBeOn(f) && studentsHere < 2) {
     const lastLeft = Math.max(-Infinity, ...state.attendance.filter(entry => entry.role === 'student' && entry.status === 'LEFT' && entry.since != null).map(entry => entry.since));
     if (Number.isFinite(lastLeft) && now - lastLeft >= TIMING.fixedRoomAloneStopMs) {
       want(`stop:${id}:fewer_than_two:${lastLeft}`, 'STOP_RECORDING', { reason: 'fewer_than_two', attempt: 1, channels: ['rest'], targets: capturingIds });
@@ -1204,6 +1251,43 @@ function planRoomStart({ lesson, f, state, want, now, endStopAt, cancelled }) {
   const tries = f.startRequests.filter(request => request.key.startsWith(prefix));
   const startIn = { generation: g, targets: [room.id] };
   if (!tries.length) {
+    want(`${prefix}1`, 'START_RECORDING', { attempt: 1, ...startIn });
+    return;
+  }
+  const attempt = Math.max(...tries.map(request => request.attempt));
+  const response = f.startResponses.find(entry => entry.key === `${prefix}${attempt}:response`);
+  if (response && !response.ok && attempt < TIMING.maxStartAttempts && now >= response.at + TIMING.startRetryDelaysMs[attempt - 1]) {
+    want(`${prefix}${attempt + 1}`, 'START_RECORDING', { attempt: attempt + 1, ...startIn });
+  }
+}
+
+// 2026-11-29 (the teacher's rule, notice only): a fixed room records from the second person in each of
+// the lesson's Zoom sessions. Everyone who left and came back is in a new session, which Zoom records
+// apart (the lesson's next part), so each session gets its own start, keyed by the session. A room
+// host's stop holds until a room host starts again; their start counts without a second person, in the
+// session it was given in. Nothing starts with the room's switches off (recordingDisabled), after the
+// lesson's end, an emergency stop, a cancellation, or with someone in the session who may not be there.
+// The start is checked once more just before Zoom is asked (checkBeforeStart), as every start is.
+function planNoticeStart({ lesson, f, state, want, now, endStopAt, cancelled }) {
+  const id = lesson.id;
+  if (lesson.recordingDisabled === true || f.withdrawal || f.emergency || cancelled || now >= endStopAt || state.phase.value !== 'LIVE') return;
+  const host = f.hostRecording.at(-1) ?? null;
+  if (host && !host.on) return;
+  const g = f.currentGeneration;
+  // The session the lesson is in now: after a move, the current room's; before, the newest live one.
+  const room = g ? currentRoom(f) : liveSessions(f).filter(entry => !entry.generation).at(-1) ?? null;
+  if (!room) return;
+  const inside = [...room.present.values()].filter(presence => presence.in);
+  if (inside.some(presence => !presence.legit)) return;
+  // A room host's start counts in the session it was given in; anywhere else the rule is two people.
+  const manual = Boolean(host?.on) && host.at >= (room.startedAt ?? room.knownAt ?? Infinity);
+  if (!manual && (inside.length < 2 || liveSessions(f).some(entry => entry !== room && captureOnIn(f, entry)))) return;
+  const prefix = `start:${id}:${room.id}:e${host?.on ? host.at : 0}:`;
+  const tries = f.startRequests.filter(request => request.key.startsWith(prefix));
+  const startIn = { ...(g ? { generation: g } : {}), targets: [room.id] };
+  if (!tries.length) {
+    // Never a second automatic start where one of ours already records.
+    if (!manual && captureOnIn(f, room)) return;
     want(`${prefix}1`, 'START_RECORDING', { attempt: 1, ...startIn });
     return;
   }

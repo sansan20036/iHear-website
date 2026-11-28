@@ -565,7 +565,7 @@ describe("browser adapters", () => {
   // joins the audio unmuted although asked to mute (2026-11-20, "Turn on sound").
   // `sharePrivilege` (D-14, 2026-11-21): Zoom's SharePrivilege now (0 one at a time, 1 host only, 3
   // several); setSharePrivilege and setCanBoard change Zoom's answers after joining.
-  function fakeZoom({ joinError = null, videoError = null, shareError = null, canBoard = true, boardEnabled = true, boardError = null, boardViewError = null, presenter = null, sharingAtJoin = 0, videoHangs = 0, slowVideo = 0, audioHangs = 0, audioError = null, ignoresMute = false, slowJoin = false, failedJoins = 0, sessionId = "", chatAnswer = null, commandAnswer = null, others = [], sharePrivilege = 0 } = {}) {
+  function fakeZoom({ joinError = null, videoError = null, shareError = null, canBoard = true, boardEnabled = true, boardError = null, boardViewError = null, presenter = null, sharingAtJoin = 0, videoHangs = 0, slowVideo = 0, audioHangs = 0, audioError = null, ignoresMute = false, slowJoin = false, failedJoins = 0, sessionId = "", chatAnswer = null, commandAnswer = null, others = [], sharePrivilege = 0, cloudStatus = null } = {}) {
     const calls = [];
     // Round 17: every video player handed out, to read the shape the page gives it.
     const players = [];
@@ -678,6 +678,8 @@ describe("browser adapters", () => {
       getCurrentUserInfo: () => ({ userId: 1 }), getAllUser: () => users,
       // Video SDK 2.6.0's SessionInfo; Zoom's id of the session once joined.
       getSessionInfo: () => ({ topic: "ihear-l-test-v01", isInMeeting: true, sessionId }),
+      // 2026-11-29: the session's cloud recording as Zoom says it (absent unless a test gives one).
+      ...(cloudStatus ? { getRecordingClient: () => ({ getCloudRecordingStatus: () => cloudStatus }) } : {}),
       on: (name, handler) => { handlers.set(name, handler); if (!live.has(name)) live.set(name, new Set()); live.get(name).add(handler); },
       off: (name, handler) => { calls.push(`off:${name}`); live.get(name)?.delete(handler); if (handlers.get(name) === handler) handlers.delete(name); },
     };
@@ -879,6 +881,19 @@ describe("browser adapters", () => {
     // After Zoom has given the media stream: the id comes with the room, not before it.
     expect(withId.events.findIndex(event => event.type === "session")).toBeGreaterThan(withId.events.findIndex(event => event.type === "connection" && event.state === "connected"));
     expect((await joined()).events.some(event => event.type === "session")).toBe(false);
+  });
+
+  // 2026-11-29: a fixed room's badge follows Zoom's own word on its cloud recording, which every page in
+  // the session hears; the page is told it when it joins and each time it changes, and nothing else.
+  test("Zoom: the page is told Zoom's own cloud recording status when it joins and each time it changes (Recording, Paused, Stopped); anything else, or nothing, says nothing", async () => {
+    const said = events => events.filter(event => event.type === "cloud-recording").map(event => event.state);
+    const recording = await joined({ cloudStatus: "Recording" });
+    expect(said(recording.events)).toEqual(["recording"]);
+    recording.zoom.handlers.get("recording-change")("Stopped");
+    recording.zoom.handlers.get("recording-change")({ state: "Paused" });
+    recording.zoom.handlers.get("recording-change")("Ask");
+    expect(said(recording.events)).toEqual(["recording", "stopped", "paused"]);
+    expect(said((await joined()).events)).toEqual([]);
   });
 
   test("Zoom: videos and a shared screen go into separate <video-player-container>s, as Zoom requires", async () => {

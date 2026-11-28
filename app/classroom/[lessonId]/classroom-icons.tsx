@@ -7,7 +7,9 @@ export type RoomIconName =
   | "microphone" | "microphone-off" | "camera" | "camera-off"
   | "hand" | "chat" | "leave" | "share" | "whiteboard" | "download"
   // Classroom 2.0 (2026-11-12)
-  | "people" | "more" | "focus" | "fullscreen" | "fullscreen-exit" | "enlarge" | "shrink" | "info" | "close" | "language";
+  | "people" | "more" | "focus" | "fullscreen" | "fullscreen-exit" | "enlarge" | "shrink" | "info" | "close" | "language"
+  // 2026-11-29: a fixed room host's start and stop of the recording.
+  | "record";
 
 const MICROPHONE = (
   <>
@@ -25,6 +27,7 @@ const CAMERA = (
 const OFF = <path className="classroom-room-icon-off" d="M4 4l16 16" />;
 
 const SHAPES: Record<RoomIconName, ReactNode> = {
+  record: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" /></>,
   microphone: MICROPHONE,
   "microphone-off": <>{MICROPHONE}{OFF}</>,
   camera: CAMERA,

@@ -80,8 +80,10 @@ test('Zoom, LCIC, a synthetic vendor and a reconciliation answer all give facts 
 });
 
 test('each vendor names its recording types, and only the combined lesson video is filed', () => {
-  assert.deepEqual(['shared_screen_with_speaker_view', 'audio_only', 'chat_file', 'audio_transcript', 'closed_caption', 'gallery_view'].map(type => neutralKind('zoom-video-sdk', type)),
-    ['composite', 'audio', 'chat', 'transcript', 'transcript', 'other']);
+  // 2026-11-29: the gallery layouts are lesson videos too, should the account's layout be changed to them
+  // (the plan's step 5); the speaker-only layout still is not.
+  assert.deepEqual(['shared_screen_with_speaker_view', 'audio_only', 'chat_file', 'audio_transcript', 'closed_caption', 'gallery_view', 'shared_screen_with_gallery_view', 'speaker_view'].map(type => neutralKind('zoom-video-sdk', type)),
+    ['composite', 'audio', 'chat', 'transcript', 'transcript', 'composite', 'composite', 'other']);
   assert.equal(neutralKind('tencent-lcic', 'lcic_mixed'), 'composite');
   // A type means what its own vendor says: LCIC's name from Zoom, or any type from an unknown vendor, is 'other'.
   assert.equal(neutralKind('zoom-video-sdk', 'lcic_mixed'), 'other');

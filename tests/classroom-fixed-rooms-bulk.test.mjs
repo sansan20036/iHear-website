@@ -28,6 +28,8 @@ afterAll(async () => {
 });
 beforeEach(() => {
   vi.stubEnv("CLASSROOM_FIXED_ROOMS", "on");
+  // BR-20 tests the consent mode (Gate B); since 2026-11-29 a fixed room records with a notice unless it is set.
+  vi.stubEnv("CLASSROOM_FIXED_ROOM_CONSENT", "consent");
   vi.stubEnv("CLASSROOM_FIXED_ROOM_RECORDING", "");
 });
 

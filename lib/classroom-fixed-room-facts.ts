@@ -48,6 +48,23 @@ export const zoomHostOf = (events: readonly ClassroomEvent[], code: string) =>
 export const LESSON_TIME_UP = "server.lesson_time_up";
 export const timeUpOf = (events: readonly ClassroomEvent[]) => events.some((event) => event.source === "server" && event.type === LESSON_TIME_UP);
 
+// 2026-11-29 (notice only): a fixed room's lesson ended the ordinary way, by the owner's "end this
+// lesson" or at its time. Written on the lesson before it is closed (cancelled), so its recording is
+// stopped and its sessions ended as at a lesson's end, and the recording is filed as usual. Without
+// it a closed lesson is a cancellation, a protective stop whose recordings are held (lesson-state.mjs,
+// the filing's withdrawalAt). Read in lesson-state.mjs by its type.
+export const LESSON_ENDED = "server.lesson_ended";
+
+// 2026-11-29 (the teacher's choice: the tutor link): a room host's own word on the recording, from the
+// classroom page: on (start it now, even with one person in) or off (stop it, and start nothing again
+// until a room host says on). participantCode: who said it. Read in lesson-state.mjs by its type.
+export const ROOM_RECORDING_HOST = "server.room_recording_host";
+export function hostRecordingOf(events: readonly ClassroomEvent[]): { on: boolean; at: number } | null {
+  const last = events.filter((event) => event.source === "server" && event.type === ROOM_RECORDING_HOST && typeof event.on === "boolean")
+    .sort((a, b) => a.occurredAt - b.occurredAt || String(a.key).localeCompare(String(b.key))).at(-1);
+  return last ? { on: last.on === true, at: last.occurredAt } : null;
+}
+
 // The room's own recording switch as the lesson knows it (the iHear teacher's latest choice, written
 // to the room's lesson): off unless turned on. The site's switch is checked apart.
 // The copy a new lesson starts with (copied: true) gives way to the teacher's own choice made at the

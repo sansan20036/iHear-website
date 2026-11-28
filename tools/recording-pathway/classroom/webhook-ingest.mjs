@@ -490,6 +490,17 @@ async function planFixedRoomName(tx, lesson, record) {
   // is not an identity, and would put any text into the file's name); anyone else is said by code.
   // CLASSROOM_FIXED_ROOM_FILE_NAMES=codes keeps names out of the files' names, =none people too (a
   // decision for iHear: who a recording holds is then only in the system's records).
+  // 2026-11-29 (notice only, the plan's naming): "<date>_<room>_<start time>_第<n>段", the New York date
+  // and time the lesson began, the room's name and the part's number in the lesson (each recording of
+  // the lesson is its next part, in recording order): never a name anyone typed, never a code. The
+  // earlier naming below stays for the consent mode (Gate B), which only its tests set.
+  if (process.env.CLASSROOM_FIXED_ROOM_CONSENT !== 'consent') {
+    const begun = Number.isFinite(Date.parse(lesson.startsAt)) ? Date.parse(lesson.startsAt) : record.recordingStart;
+    const at = Object.fromEntries(NEW_YORK_PARTS.formatToParts(Number.isFinite(begun) ? begun : Date.now()).map(part => [part.type, part.value]));
+    const base = `${at.year}-${at.month}-${at.day}_${label}_${at.hour}${at.minute}`;
+    const taken = (await tx.fileRecordsForLesson(lesson.id)).map(entry => entry.plannedName).filter(name => String(name || '').startsWith(`${base}_第`)).length;
+    return { name: `${base}_第${taken + 1}段.${record.extension}` };
+  }
   const mode = fixedRoomFileNames();
   const nameOfCode = new Map(mode !== 'names' ? [] : roomEvents
     .filter(event => event.source === 'server' && event.type === 'server.room_decision' && event.decision === 'admitted' && event.classLessonId === lesson.id

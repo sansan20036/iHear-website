@@ -74,7 +74,7 @@ const STATUS_MS = 15_000;
 const CHANNEL_STATUS_EVERY_MS = 10_000;
 const CHANNEL_STATUS_FRESH_MS = 40_000;
 // What the lesson's status says (the status route's answer, or the same inside the room channel's).
-type LessonAnswer = { ok?: boolean; code?: string; recordingDecided?: boolean; recordingAllowed?: boolean; recording?: { status?: unknown; basis?: unknown }; room?: unknown; endsAt?: unknown };
+type LessonAnswer = { ok?: boolean; code?: string; recordingDecided?: boolean; recordingAllowed?: boolean; recording?: { status?: unknown; basis?: unknown }; room?: unknown; endsAt?: unknown; roomRecording?: { on?: unknown; hostStopped?: unknown } };
 // A fixed room's lesson (2026-11-24): its "ends in … minutes" note shows from this many minutes before
 // its planned end; the page's clock for it moves every CLOCK_MS.
 const TIME_LEFT_NOTE_MINUTES = 10;
@@ -92,7 +92,10 @@ type Phase = "ready" | "joining" | "joined" | "blocked" | "left";
 // as Zoom allows an ordinary participant (D-14, 2026-11-21); chat and raised hands stay off.
 // displayName: a fixed room's recorded first name, which Zoom shows (the user, 2026-11-24); null elsewhere.
 type Joined = { provider: string; lesson: { code: string; startsAt: string; endsAt: string }; role: "tutor" | "student"; participantCode: string; sessionReports: boolean; fixedRoom: boolean; roomHost: boolean; displayName: string | null; roomChannel: boolean };
-type Recording = { decided: boolean; allowed: boolean; status: string; basis: string };
+// room (2026-11-29): a fixed room that records with a notice, and whether a room host stopped it.
+type Recording = { decided: boolean; allowed: boolean; status: string; basis: string; room?: { on: boolean; hostStopped: boolean } };
+const roomRecordingOf = (data: { roomRecording?: { on?: unknown; hostStopped?: unknown } } | null | undefined) =>
+  data?.roomRecording && typeof data.roomRecording === "object" ? { room: { on: data.roomRecording.on === true, hostStopped: data.roomRecording.hostStopped === true } } : {};
 type Media = {
   available: boolean;
   connection: ConnectionState;
@@ -102,6 +105,8 @@ type Media = {
   remote: { present: boolean; camera: boolean; microphone: boolean; seen: boolean; others?: number; waiting?: number };
   share: "none" | "sending" | "receiving";
   whiteboard: "none" | "presenting" | "viewing";
+  // 2026-11-29: Zoom's own word on the session's cloud recording (null: not said, as with the stand-in).
+  cloudRecording?: "recording" | "paused" | "stopped" | null;
   // Whether this page hears the room (2026-11-20), and why "Turn on sound" did not work.
   sound: SoundState;
   soundProblem?: SoundProblem;
@@ -246,6 +251,16 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const [reason, setReason] = useState("");
   const [joined, setJoined] = useState<Joined | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
+  // 2026-11-29: a fixed room host's start or stop of the recording: under way, what went wrong, and what
+  // was asked last (the badge says "starting" or "off" until Zoom's own word follows, 30 seconds at most).
+  const [recordBusy, setRecordBusy] = useState(false);
+  const [recordProblem, setRecordProblem] = useState("");
+  const [recordAsked, setRecordAsked] = useState<{ on: boolean; at: number } | null>(null);
+  useEffect(() => {
+    if (!recordAsked) return;
+    const timer = setTimeout(() => setRecordAsked(null), 30_000);
+    return () => clearTimeout(timer);
+  }, [recordAsked]);
   const [statusProblem, setStatusProblem] = useState(false);
   const [hostProblem, setHostProblem] = useState<"" | "unstable" | "signedOut">("");
   const [media, setMedia] = useState<Media>(initialMedia);
@@ -609,6 +624,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
         setElsewhere(event.count);
       } else if (event.type === "tools") {
         setTools({ share: event.share, whiteboard: event.whiteboard });
+      } else if (event.type === "cloud-recording") {
+        setMedia((state) => ({ ...state, cloudRecording: event.state }));
       } else if (event.type === "room-news") {
         for (const listener of roomNewsListeners.current) listener();
       }
@@ -867,7 +884,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     }
     if (status >= 200 && status < 300 && data?.ok) {
       setStatusProblem(false);
-      setRecording({ decided: data.recordingDecided === true, allowed: data.recordingAllowed === true, status: String(data.recording?.status ?? ""), basis: String(data.recording?.basis ?? "") });
+      setRecording({ decided: data.recordingDecided === true, allowed: data.recordingAllowed === true, status: String(data.recording?.status ?? ""), basis: String(data.recording?.basis ?? ""), ...roomRecordingOf(data) });
       followRoom(data.room);
       if (typeof data.endsAt === "string" && Number.isFinite(Date.parse(data.endsAt))) setLessonEndsAt(data.endsAt);
     } else {
@@ -1178,7 +1195,16 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // decisions above and below keep the server's code.
   const fixedRoom = joined?.fixedRoom === true;
   const shownReason = reasonShown(reason, fixedRoom);
-  const badge = statusProblem && isStudent ? "unknown" : badgeOf(recording);
+  // 2026-11-29: in a fixed room that records with a notice, Zoom's own word on its cloud recording says
+  // what everyone's badge says once Zoom has said it; until then the server's, with a room host's stop
+  // counting at once.
+  const roomRecords = fixedRoom && recording?.room?.on === true;
+  const zoomSays = media.cloudRecording ?? null;
+  const asked = roomRecords && recordAsked && zoomSays !== (recordAsked.on ? "recording" : "stopped") ? recordAsked : null;
+  const badge = statusProblem && isStudent ? "unknown"
+    : asked ? (asked.on ? "starting" : "off")
+    : roomRecords && zoomSays ? ({ recording: "recording", paused: "paused", stopped: "off" } as const)[zoomSays]
+      : roomRecords && recording?.room?.hostStopped ? "off" : badgeOf(recording);
   // "Simulated" only in the synthetic stand-in; a vendor adapter carries real video.
   const cameraOn = simulator ? text.cameraOnSimulated : text.cameraOn;
   const cameraText = { on: cameraOn, off: text.cameraOff, denied: text.cameraDenied, unavailable: text.cameraUnavailable, starting: text.cameraStarting, failed: text.cameraFailed }[media.devices.camera];
@@ -1275,6 +1301,30 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const sharingNow = roomTurn ? channel.share.sharing : media.share === "sending";
   const boardBusy = !isTutor && equalTools && media.whiteboard === "viewing";
   const canExport = (!roomBoard || roomHost) && media.whiteboard === "presenting" && !!adapter.current?.exportWhiteboard;
+  // 2026-11-29 (the teacher's choice: the tutor link): a room host starts or stops the room's recording
+  // through the server, the way the automatic start goes; a stop asks first (nothing starts again by
+  // itself). Everyone's badge then follows Zoom's own word.
+  const recordingOn = badge === "recording" || badge === "starting" || badge === "paused";
+  const pressRecording = async (on: boolean) => {
+    if (recordBusy) return;
+    if (!on && !window.confirm(v.recordStopConfirm)) return;
+    setRecordBusy(true);
+    setRecordProblem("");
+    try {
+      const response = await fetch(`/api/classroom/${encodeURIComponent(lessonId)}/recording`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: joinKey, on }) });
+      const data = (await response.json().catch(() => null)) as LessonAnswer | null;
+      if (response.ok && data?.ok) {
+        setRecordAsked({ on, at: Date.now() });
+        setRecording((state) => (state ? { ...state, status: String(data.recording?.status ?? state.status), basis: String(data.recording?.basis ?? state.basis), ...roomRecordingOf(data) } : state));
+      } else {
+        setRecordProblem(v.recordFailed);
+      }
+    } catch {
+      setRecordProblem(v.recordFailed);
+    } finally {
+      setRecordBusy(false);
+    }
+  };
   // Who the share can be handed to (f1's RoomTurn): the server's list of people let into the lesson
   // (channel.people: participant id and the name the server recorded); where Zoom says who is here
   // (people carry their participant id), only those. The stand-in's people are a simulation, never the
@@ -1452,6 +1502,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
             return help ? <p key={kind} className="classroom-room-problem" role="alert">{help}</p> : null;
           })}
           {toolProblem && <p className="classroom-room-problem" role="alert" data-board-code={toolProblem === "share" ? undefined : boardCode ?? undefined}>{toolProblem === "share" ? v.shareFailed : boardProblemText(v, toolProblem, boardCode, joined.fixedRoom)}</p>}
+          {recordProblem && <p className="classroom-room-problem" role="alert" data-record-problem>{recordProblem}</p>}
           {handProblem && <p className="classroom-room-problem" role="alert">{text.handFailed}</p>}
           {elsewhere > 0 && <p className="classroom-room-problem" role="alert" data-elsewhere={elsewhere}>{text.elsewhere}</p>}
           {isTutor && recording?.status === "FAILED" && <p className="classroom-room-problem" role="alert">{text.failedRecording}</p>}
@@ -1679,7 +1730,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
               })}
             </div>
           )}
-          {(shareTools || boardTools || roomBoard || (features.raiseHand && isStudent)) && (
+          {(shareTools || boardTools || roomBoard || (roomHost && roomRecords) || (features.raiseHand && isStudent)) && (
             <div className="room2-group" role="group" aria-label={text.groups.teach}>
               {shareTools && device === "desktop" && toolButton({
                 tool: "share", icon: "share", label: sharingNow ? v.shareStopShort : v.shareShort, name: sharingNow ? v.shareStop : zoomShareBusy ? v.shareBusy : turnBusy ? v.turnBusy : v.share,
@@ -1696,6 +1747,11 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 name: media.whiteboard === "presenting" ? (roomBoard ? v.zoomBoardStop : v.whiteboardStop) : (roomBoard ? v.zoomBoard : v.whiteboard),
                 ...(roomBoard ? { marks: { "data-zoom-board-toggle": "" } } : {}),
                 pressed: media.whiteboard === "presenting", disabled: !connected || boardBusy, onClick: () => void toggleBoard(),
+              })}
+              {roomHost && roomRecords && toolButton({
+                tool: "room-recording", icon: "record", label: recordingOn ? v.recordStopShort : v.recordStartShort, name: recordingOn ? v.recordStop : v.recordStart,
+                pressed: recordingOn, disabled: !connected || recordBusy, marks: { "data-room-recording-button": recordingOn ? "on" : "off" },
+                onClick: () => void pressRecording(!recordingOn),
               })}
               {features.raiseHand && isStudent && (
                 <button type="button" className={`classroom-room-control classroom-room-iconbutton room2-tool${handUp ? " is-hand" : ""}`} data-control="hand" data-tip={handUp ? text.handDown : text.handUp} aria-pressed={handUp}

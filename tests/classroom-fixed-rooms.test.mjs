@@ -27,7 +27,9 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
 });
-beforeEach(() => { vi.stubEnv("CLASSROOM_FIXED_ROOMS", "on"); });
+// The tests below were written for the consent mode (Gate B, 2026-11-22), which they keep testing; since
+// 2026-11-29 a fixed room records with a notice unless that mode is set (the notice tests set their own).
+beforeEach(() => { vi.stubEnv("CLASSROOM_FIXED_ROOMS", "on"); vi.stubEnv("CLASSROOM_FIXED_ROOM_CONSENT", "consent"); });
 
 const store = classroomStore();
 const drive = classroomDrive();
@@ -1408,5 +1410,221 @@ describe("recording in a fixed room", () => {
     } finally {
       vi.stubEnv("CLASSROOM_FIXED_ROOM_RECORDING", "");
     }
+  });
+});
+
+// 2026-11-29 (the decision of 11/28, the teacher's tutor link and the plan's step 4): a fixed room
+// recorded with a notice, the default. Nobody's own consent; the recording starts at the second person
+// in each Zoom session of the lesson; a room host (the tutor link) stops and starts it; the owner's end
+// is a lesson's ordinary end, whose recording is filed as "<date>_<room>_<time>_第<n>段"; with no Zoom
+// notice and no tutor's page the pages' asks let the server look at the room. Synthetic only: what
+// real Zoom does with these requests is for the online test site.
+const service = await import("../lib/classroom-service");
+describe("recording in a fixed room with a notice (2026-11-29)", () => {
+  beforeEach(() => { vi.stubEnv("CLASSROOM_FIXED_ROOM_CONSENT", ""); vi.stubEnv("CLASSROOM_FIXED_ROOM_RECORDING", "on"); });
+  const calls = [];
+  // What the stand-in's Zoom says: each live session of a lesson, with who is in it since when.
+  const live = [];
+  const iso = at => new Date(at).toISOString();
+  const zoom = {
+    ...provider,
+    startRecording: async (lesson, sessionId) => { calls.push(["start", lesson.id, sessionId]); return { ok: true, httpStatus: 202 }; },
+    stopRecording: async (lesson, sessionId) => { calls.push(["stop", lesson.id, sessionId]); return { ok: true, httpStatus: 202 }; },
+    endSession: async (lesson, sessionId) => { calls.push(["end", lesson.id, sessionId]); return { ok: true, httpStatus: 204 }; },
+    liveSessions: async lesson => live.filter(entry => entry.lessonId === lesson.id && !entry.ended).map(({ id, name, startedAt }) => ({ id, name, startedAt })),
+    // Zoom's answer about one session: live while it is listed, over once it ended.
+    observe: async (lesson, sessionId) => ({ live: live.some(entry => entry.lessonId === lesson.id && entry.id === sessionId && !entry.ended), recording: null }),
+    snapshot: async lesson => {
+      const session = live.filter(entry => entry.lessonId === lesson.id && !entry.ended).at(-1);
+      if (!session) return null;
+      return {
+        lessonId: lesson.id, providerSessionId: session.id, recordings: [],
+        details: { session_name: session.name, start_time: iso(session.startedAt) },
+        users: [...session.users].map(([userKey, at]) => ({ user_key: userKey, join_time: iso(at) })),
+      };
+    },
+  };
+  const of = (type, lessonId) => calls.filter(([kind, id]) => kind === type && id === lessonId).map(([, , sessionId]) => sessionId);
+  let facts = 0;
+  const fact = (lessonId, type, at, fields) => { facts += 1; return store.transaction(tx => storeEvent(tx, { source: "zoom_webhook", type, lessonId, occurredAt: at, receivedAt: at, key: `${type}:${lessonId}:${at}:fn${facts}`, ...fields })); };
+  const tick = (lessonId, at) => runClassroomTick({ store, provider: zoom, drive, now: START + at * MIN, lessonIds: [lessonId], workerId: "fn" });
+  const host = (lessonId, key, on, at) => service.setFixedRoomRecordingByHost({ store, provider: zoom, drive, lessonId, key, on, now: START + at * MIN });
+  // A room recorded with a notice, with these people let in by its link (and these by its tutor link).
+  async function noticeRoom(names, tutors = []) {
+    made += 1;
+    const created = await manage("create", { label: `Notice Room ${made}` });
+    expect(created.status).toBe(201);
+    const r = { id: created.body.room.id, label: created.body.room.label, key: keyOf(created.body.link), tutorKey: keyOf(created.body.tutorLink) };
+    expect((await manage("set_recording", { room: r.id, on: true })).status).toBe(200);
+    const everyone = [...names, ...tutors];
+    const asked = {};
+    for (const name of everyone) {
+      asked[name] = await ask(r, name, { key: tutors.includes(name) ? r.tutorKey : r.key });
+      expect((await manage("admit", { room: r.id, request: asked[name].body.requestId })).status).toBe(200);
+    }
+    const lessonId = (await status(r, asked[everyone[0]])).body.lessonId;
+    const lesson = await store.lesson(lessonId);
+    return { r, lessonId, idOf: name => lesson.participants[everyone.indexOf(name)].id, ticketOf: name => asked[name].body.ticket };
+  }
+  const zoomSession = async (lessonId, n, at, names, idOf) => {
+    const id = `ZN${n}-${lessonId.slice(2, 12)}`;
+    await fact(lessonId, "session.started", START + at * MIN, { providerSessionId: id, sessionName: roomNameOf(lessonId, 0) });
+    for (const name of names) await fact(lessonId, "session.user_joined", START + at * MIN, { providerSessionId: id, participantId: idOf(name) });
+    // What Zoom's own list and answers say agrees with its notices.
+    live.push({ lessonId, id, name: roomNameOf(lessonId, 0), startedAt: START + at * MIN, users: new Map(names.map(name => [idOf(name), START + at * MIN])) });
+    return id;
+  };
+  const zoomEnds = async (lessonId, id, at) => {
+    await fact(lessonId, "session.ended", START + at * MIN, { providerSessionId: id });
+    for (const entry of live.filter(session => session.id === id)) entry.ended = true;
+  };
+
+  test("FN-1: no consent of anyone's own: the classroom opens and its status says the room records; one person never starts it, the second does, once; nobody leaving stops it; a new session after everyone left starts again at its second person", async () => {
+    const { lessonId, idOf, ticketOf } = await noticeRoom(["Ann", "Kyle"]);
+    expect((await join(lessonId, ticketOf("Ann"))).status).toBe(200);
+    expect((await service.classroomStatus({ store, lessonId, key: ticketOf("Ann"), now: START })).body.roomRecording).toEqual({ on: true, hostStopped: false });
+    const first = await zoomSession(lessonId, 1, 1, ["Ann"], idOf);
+    await tick(lessonId, 2);
+    expect(of("start", lessonId)).toEqual([]);
+    await fact(lessonId, "session.user_joined", START + 3 * MIN, { providerSessionId: first, participantId: idOf("Kyle") });
+    for (const at of [3.5, 4]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first]);
+    // Zoom says it records (so no rule of the one-to-one lessons tries again in a newer session).
+    await fact(lessonId, "session.recording_started", START + 4.2 * MIN, { providerSessionId: first, status: "Recording" });
+    const decisions = (await store.eventsFor([lessonId])).filter(event => event.type === "server.recording_eligibility");
+    expect(decisions.at(-1)).toMatchObject({ eligible: true, reason: "NOTICE_ONLY" });
+    await fact(lessonId, "session.user_left", START + 5 * MIN, { providerSessionId: first, participantId: idOf("Kyle") });
+    await tick(lessonId, 12);
+    expect(of("stop", lessonId)).toEqual([]);
+    await fact(lessonId, "session.user_left", START + 13 * MIN, { providerSessionId: first, participantId: idOf("Ann") });
+    await zoomEnds(lessonId, first, 14);
+    const second = await zoomSession(lessonId, 2, 20, ["Ann"], idOf);
+    await tick(lessonId, 21);
+    expect(of("start", lessonId)).toEqual([first]);
+    await fact(lessonId, "session.user_joined", START + 22 * MIN, { providerSessionId: second, participantId: idOf("Kyle") });
+    for (const at of [23, 24]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first, second]);
+  });
+
+  test("FN-2: a room host (the tutor link) stops it: it stops, the status says so, and nothing starts again, in a new session either, until a room host starts it, which counts with one person in; someone let in with the room's link may not", async () => {
+    const { lessonId, idOf, ticketOf } = await noticeRoom(["Ann"], ["Tina"]);
+    const first = await zoomSession(lessonId, 1, 1, ["Ann", "Tina"], idOf);
+    for (const at of [2, 3]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first]);
+    expect((await host(lessonId, ticketOf("Ann"), false, 4)).body.code).toBe("NOT_A_ROOM_HOST");
+    expect((await host(lessonId, ticketOf("Tina"), "off", 4)).body.code).toBe("INVALID_SWITCH");
+    const off = await host(lessonId, ticketOf("Tina"), false, 5);
+    expect(off.status).toBe(200);
+    expect(off.body.roomRecording).toEqual({ on: true, hostStopped: true });
+    expect(of("stop", lessonId)).toEqual([first]);
+    expect((await service.classroomStatus({ store, lessonId, key: ticketOf("Ann"), now: START + 6 * MIN })).body.roomRecording).toEqual({ on: true, hostStopped: true });
+    await fact(lessonId, "session.user_left", START + 7 * MIN, { providerSessionId: first, participantId: idOf("Ann") });
+    await fact(lessonId, "session.user_left", START + 7 * MIN, { providerSessionId: first, participantId: idOf("Tina") });
+    await zoomEnds(lessonId, first, 8);
+    const second = await zoomSession(lessonId, 2, 10, ["Ann", "Tina"], idOf);
+    for (const at of [11, 12]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first]);
+    await fact(lessonId, "session.user_left", START + 13 * MIN, { providerSessionId: second, participantId: idOf("Ann") });
+    const on = await host(lessonId, ticketOf("Tina"), true, 14);
+    expect(on.status).toBe(200);
+    expect(on.body.roomRecording).toEqual({ on: true, hostStopped: false });
+    expect(of("start", lessonId)).toEqual([first, second]);
+  });
+
+  test("FN-3: the owner's end is a lesson's ordinary end: the recording stops and every session ends, no cancellation is stored, and its recordings are filed as <date>_<room>_<time>_第<n>段 in <month>/<room>; the owner's card says recording, processing, then stored, with no list and no consents", async () => {
+    const { r, lessonId, idOf } = await noticeRoom(["Ann", "Kyle"]);
+    const first = await zoomSession(lessonId, 1, 1, ["Ann", "Kyle"], idOf);
+    for (const at of [2, 3]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first]);
+    const card = async at => (await view(r, START + at * MIN)).recording;
+    expect(await card(4)).toMatchObject({ on: true, available: true, notice: true, now: { state: "RECORDING" } });
+    expect((await view(r, START + 4 * MIN)).members).toBeUndefined();
+    expect((await view(r, START + 4 * MIN)).inRoom.every(person => !("consent" in person) && !("student" in person))).toBe(true);
+    expect((await manage("add_member", { room: r.id, code: "S-1", name: "Ann" })).status).toBeGreaterThanOrEqual(400);
+    const ended = await rooms.manageFixedRoom({ store, provider: zoom, drive, principal: OWNER, action: "end_lesson", input: { room: r.id }, now: START + 30 * MIN });
+    expect(ended.status).toBe(200);
+    let events = await store.eventsFor([lessonId]);
+    expect(events.find(event => event.type === "server.lesson_ended")).toMatchObject({ reason: "owner" });
+    expect(events.some(event => event.type === "server.lesson_cancelled")).toBe(false);
+    expect(events.filter(event => event.type === "server.stop_requested").map(event => event.reason)).toEqual(["lesson_end"]);
+    expect(of("stop", lessonId)).toEqual([first]);
+    await tick(lessonId, 31.5);
+    expect(of("end", lessonId)).toEqual([first]);
+    expect((await card(32)).now.state).toBe("PROCESSING");
+    const recorded = (id, from, to) => store.transaction(tx => storeEvent(tx, {
+      source: "zoom_api", type: "session.recording_completed", lessonId, provider: "synthetic", providerSessionId: first, sessionName: roomNameOf(lessonId, 0),
+      occurredAt: START + 40 * MIN, receivedAt: START + 40 * MIN, key: `session.recording_completed:${id}`,
+      files: [{ providerFileId: id, kind: "composite", extension: "mp4", size: 1000, status: "completed", recordingStart: from, recordingEnd: to }],
+    }));
+    const one = `FN3-${made}-A`, two = `FN3-${made}-B`;
+    await recorded(one, START + 3 * MIN, START + 20 * MIN);
+    await recorded(two, START + 21 * MIN, START + 30 * MIN);
+    const lesson = await store.lesson(lessonId);
+    const at = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(Date.parse(lesson.startsAt)).map(part => [part.type, part.value]));
+    const base = `${at.year}-${at.month}-${at.day}_${r.label}_${at.hour}${at.minute}`;
+    expect((await store.fileRecord(one))).toMatchObject({ plannedName: `${base}_第1段.mp4`, hold: null });
+    expect((await store.fileRecord(two))).toMatchObject({ plannedName: `${base}_第2段.mp4`, hold: null });
+    expect((await card(41)).now).toMatchObject({ state: "PROCESSING", files: 2, stored: 0 });
+    const fake = createDrive();
+    const results = await processJobs({
+      store, now: START + 45 * MIN, workerId: "fn-filing", handlers: {
+        file_recording: input => fileRecording({ store, drive: fake, download: async (record, { start, end }) => syntheticContent(record.providerFileId, start, end), rootFolderId: fake.rootFolderId, ...input }),
+        delete_vendor_copy: async ({ job, leaseVersion }) => ({ status: (await store.completeJob({ jobId: job.id, leaseVersion })) ? "DONE" : "LEASE_LOST" }),
+      },
+    });
+    expect(results.filter(result => String(result.jobId).startsWith("file:FN3")).map(result => result.status)).toEqual(["STORED", "STORED"]);
+    const folder = fake.ensureFolder(fake.ensureFolder(fake.rootFolderId, Core.monthlyFolderName(lesson.date)), r.label);
+    expect((await fake.listNames(folder)).sort()).toEqual([`${base}_第1段.mp4`, `${base}_第2段.mp4`]);
+    events = await store.eventsFor([lessonId]);
+    expect((await card(46)).now).toMatchObject({ state: "STORED", files: 2, stored: 2 });
+  });
+
+  test("FN-4: with no Zoom notice and no tutor's page, the people's asks let the server look at the room: Zoom's live session is found and kept as Zoom's own fact, two people in it start the recording, and looks are spaced (20 seconds while nothing records)", async () => {
+    const { lessonId, idOf, ticketOf } = await noticeRoom(["Ann", "Kyle"]);
+    const id = `ZL-${lessonId.slice(2, 12)}`;
+    const session = { lessonId, id, name: roomNameOf(lessonId, 0), startedAt: START + MIN, users: new Map([[idOf("Ann"), START + MIN]]) };
+    live.push(session);
+    const asked = at => service.classroomStatus({ store, lessonId, key: ticketOf("Ann"), now: START + at });
+    expect((await asked(2 * MIN)).look).toBe(true);
+    expect((await service.lookAtFixedRoom({ store, provider: zoom, drive, lessonId, now: START + 2 * MIN })).looked).toBe(true);
+    const found = (await store.eventsFor([lessonId])).find(event => event.type === "session.started" && event.providerSessionId === id);
+    expect(found).toMatchObject({ source: "zoom_api", sessionName: roomNameOf(lessonId, 0) });
+    expect(of("start", lessonId)).toEqual([]);
+    expect((await asked(2 * MIN + 10_000)).look).toBe(false);
+    expect((await service.lookAtFixedRoom({ store, provider: zoom, drive, lessonId, now: START + 2 * MIN + 10_000 })).looked).toBe(false);
+    session.users.set(idOf("Kyle"), START + 2.5 * MIN);
+    expect((await service.lookAtFixedRoom({ store, provider: zoom, drive, lessonId, now: START + 3 * MIN })).looked).toBe(true);
+    expect(of("start", lessonId)).toEqual([id]);
+    // While it records, the next look waits two minutes.
+    expect((await asked(4 * MIN)).look).toBe(false);
+  });
+
+  test("FN-6: with no Zoom notice (the online test site), a session everyone left is no longer listed: the next look ends it by Zoom's word, and the new session's second person starts its own recording", async () => {
+    const { lessonId, idOf } = await noticeRoom(["Ann", "Kyle"]);
+    const look = at => service.lookAtFixedRoom({ store, provider: zoom, drive, lessonId, now: START + at * MIN });
+    const first = { lessonId, id: `ZF1-${lessonId.slice(2, 12)}`, name: roomNameOf(lessonId, 0), startedAt: START + MIN, users: new Map([[idOf("Ann"), START + MIN], [idOf("Kyle"), START + MIN]]) };
+    live.push(first);
+    await look(2);
+    expect(of("start", lessonId)).toEqual([first.id]);
+    first.ended = true;
+    const second = { lessonId, id: `ZF2-${lessonId.slice(2, 12)}`, name: roomNameOf(lessonId, 0), startedAt: START + 10 * MIN, users: new Map([[idOf("Ann"), START + 10 * MIN], [idOf("Kyle"), START + 10.5 * MIN]]) };
+    live.push(second);
+    await look(11);
+    const ended = (await store.eventsFor([lessonId])).find(event => event.type === "session.ended" && event.providerSessionId === first.id);
+    expect(ended).toMatchObject({ source: "zoom_api" });
+    expect(of("start", lessonId)).toEqual([first.id, second.id]);
+  });
+
+  test("FN-5: a lesson whose time is over is ended at a look, the ordinary way (time up), never cancelled", async () => {
+    const { r, lessonId } = await noticeRoom(["Ann", "Kyle"]);
+    const lesson = await store.lesson(lessonId);
+    const after = Date.parse(lesson.endsAt) + MIN;
+    expect(await service.lookAtFixedRoom({ store, provider: zoom, drive, lessonId, now: after })).toMatchObject({ looked: true, ended: true });
+    const events = await store.eventsFor([lessonId]);
+    expect(events.find(event => event.type === "server.lesson_ended")).toMatchObject({ reason: "time_up" });
+    expect(events.some(event => event.type === "server.lesson_time_up")).toBe(true);
+    expect(events.some(event => event.type === "server.lesson_cancelled")).toBe(false);
+    expect((await store.lesson(lessonId)).cancelled).toBe(true);
+    expect((await view(r, after)).lesson).toBe(null);
   });
 });

@@ -45,6 +45,7 @@
     "test:classroom:rooms": "node tests/classroom-fixed-rooms.smoke.mjs",
     "test:classroom:rooms-bulk": "node tests/classroom-fixed-rooms-bulk.smoke.mjs",
     "test:classroom:rooms-gate-b": "node tests/classroom-fixed-rooms-gate-b.smoke.mjs",
+    "test:classroom:rooms-recording": "node tests/classroom-fixed-rooms-recording.smoke.mjs",
     "test:classroom:devices": "node tests/classroom-devices.smoke.mjs",
     "test:classroom:browsers": "node tests/classroom-fixed-rooms-browsers.smoke.mjs",
     "test:classroom:lobby": "node tests/classroom-lobby.smoke.mjs",

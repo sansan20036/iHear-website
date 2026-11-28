@@ -37,6 +37,10 @@ const OWN_PROTECTION = {
   // body at most 160 KB; limited per person and per address; who asks is decided from the personal key
   // alone, with the same check as entering the classroom, on every request.
   'classroom/[lessonId]/room-channel/route.ts POST': [/isSameOrigin\(/, 'room channel (off by default): same origin, personal key checked as for entering, rate limit'],
+  // 2026-11-29 (the teacher's choice: the tutor link): a fixed room's host starts or stops its recording.
+  // Same origin; rate limit; the personal key checked as for entering, then the server's own fact that
+  // this person came in with the room's tutor link; only where the room records with a notice.
+  'classroom/[lessonId]/recording/route.ts POST': [/isSameOrigin\(/, 'fixed room recording (off by default): same origin, rate limit, personal key, room host only'],
 };
 // Reads that anyone may make (published content, health, bootstraps), or that check their own caller.
 const PUBLIC_READS = new Set([

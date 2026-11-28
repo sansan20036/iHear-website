@@ -34,8 +34,20 @@ type Room = {
   // tutorLinkGeneration (2026-11-29): the room's tutor link's version; 0 for a room made before tutor links.
   id: string; label: string; linkGeneration: number; tutorLinkGeneration?: number; capacity: number; form?: "one_to_one" | "group"; minutes?: number; entry?: "direct" | "approval"; disabled?: boolean;
   lesson: { lessonId: string; startedAt?: string; endsAt: string; extendable?: boolean } | null; waiting: Person[]; inRoom: Person[];
-  recording?: { on: boolean; available: boolean; status?: string; label?: string; anomalies?: { code: string; severity: string }[]; consentLacking?: { inRoom: number; takenOut: string[] } }; members?: Member[];
+  // notice/now (2026-11-29): the room records with a notice (no list, no consents), and where its
+  // recording stands in the lesson now or after its last one (lastLesson).
+  recording?: { on: boolean; available: boolean; status?: string; label?: string; anomalies?: { code: string; severity: string }[]; consentLacking?: { inRoom: number; takenOut: string[] };
+    notice?: boolean; now?: { state: "RECORDING" | "PROCESSING" | "STORED" | "FAILED" | "NONE"; files: number; stored: number }; lastLesson?: boolean }; members?: Member[];
 };
+// 2026-11-29 (notice only): where a room's recording stands, in the iHear teacher's words.
+function recordingWords(now: { state: string; files: number; stored: number }) {
+  if (now.state === "RECORDING") return "錄影中";
+  if (now.state === "PROCESSING") return now.files ? `處理中（${now.files} 段，已存 ${now.stored} 段）` : "處理中（等 Zoom 處理完錄影）";
+  if (now.state === "STORED") return `已存檔（${now.stored} 段）`;
+  if (now.state === "FAILED") return "失敗：請到課堂異常頁面查看";
+  return "沒有錄影";
+}
+
 // A room's link, or (Gate B) one student's own link: shown once.
 // roomId (round 18d): the link was made from that room's card, and is shown there.
 // tutor (2026-11-29): the link is the room's tutor link; tutorLink: a new room's tutor link, shown with
@@ -595,7 +607,12 @@ export default function FixedRoomsPage() {
               <button type="button" disabled={busy} onClick={() => void act("set_recording", { room: room.id, on: !room.recording!.on })}>{room.recording.on ? "關閉這間的錄影開關" : "開啟這間的錄影開關"}</button>
             </p>
           )}
-          {room.recording?.available && room.lesson && (
+          {room.recording?.notice && room.recording.on && room.recording.now && (
+            <p data-room-recording-state={room.recording.now.state}>
+              {room.recording.lastLesson ? "上一次上課的錄影：" : "這次上課的錄影："}{recordingWords(room.recording.now)}
+            </p>
+          )}
+          {room.recording?.available && !room.recording.notice && room.lesson && (
             <div data-room-recording-now={room.recording.status ?? "unknown"}>
               <p>這次上課的錄影：{room.recording.label ?? "還不知道"}</p>
               {((room.recording.consentLacking?.inRoom ?? 0) > 0 || (room.recording.consentLacking?.takenOut ?? []).length > 0) && (
@@ -604,7 +621,7 @@ export default function FixedRoomsPage() {
               {(room.recording.anomalies ?? []).length > 0 && <p role="alert" data-room-anomalies>需要處理的異常：{room.recording.anomalies!.map((entry) => entry.code).join("、")}（請到課堂異常頁面查看）。</p>}
             </div>
           )}
-          {room.recording?.available && (
+          {room.recording?.available && !room.recording.notice && (
             <details data-room-roster>
               <summary>學生名單（{room.members?.length ?? 0}）：錄影同意依學生代碼記錄</summary>
               <p role="note">名單上的每位學生有自己的代碼和個人連結。用個人連結申請的人，進入後在 Zoom 裡用他的學生代碼，錄影同意就是這個代碼的同意。用教室連結申請的人，您可以在讓他進入時指定他是名單上的哪一位。哪一種方式要正式使用、個人連結怎麼交給學生（或家長），要等 iHear 決定。</p>
@@ -632,7 +649,7 @@ export default function FixedRoomsPage() {
               {room.waiting.map((person) => (
                 <li key={person.request} data-waiting-person={person.name}>
                   {person.name}（{time(person.at)}）{person.student ? `・個人連結：代碼 ${person.student}` : ""}
-                  {room.recording?.available && !person.student && (room.members ?? []).length > 0 && (
+                  {room.recording?.available && !room.recording.notice && !person.student && (room.members ?? []).length > 0 && (
                     <label data-bind-to>　是名單上的：
                       <select value={bindChoice(room, person) ?? ""} onChange={(event) => setBindings((all) => ({ ...all, [person.request]: event.target.value }))}>
                         <option value="">不指定（用教室產生的代碼，不能錄影）</option>

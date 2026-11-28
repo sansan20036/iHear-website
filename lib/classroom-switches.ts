@@ -24,3 +24,12 @@ export const multiRecordingEnabled = () => process.env.CLASSROOM_MULTI_RECORDING
 // (recording consent, the Zoom account holder's authorization, Drive sharing, a real recording test)
 // is approved; even then each room starts off and the iHear teacher turns it on.
 export const fixedRoomRecordingEnabled = () => process.env.CLASSROOM_FIXED_ROOM_RECORDING === "on";
+
+// 2026-11-29 (the user's and the teacher's decision of 11/28: "a notice, no tick box"; minors need no
+// prior parental consent, the sign-up form already says lessons are recorded): how a fixed room's
+// recording is consented to. "notice", the default: nobody's own consent is needed; everyone is told
+// at the room's door, and the recording starts once two people are in (lesson-state.mjs). "consent"
+// keeps the earlier rule (Gate B, 11/22: the room's list, each student's own consent and pass), which
+// only its own tests still set.
+export const fixedRoomConsentMode = (): "notice" | "consent" => (process.env.CLASSROOM_FIXED_ROOM_CONSENT === "consent" ? "consent" : "notice");
+export const fixedRoomNoticeOnly = () => fixedRoomConsentMode() === "notice";

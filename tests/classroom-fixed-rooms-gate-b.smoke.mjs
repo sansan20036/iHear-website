@@ -17,6 +17,8 @@ const owner = 'rooms-gate-b-owner@example.test';
 Object.assign(process.env, {
   CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-rooms-gate-b-webhook-local-only',
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-rooms-gate-b-token-local-only', VERCEL_ENV: '', CLASSROOM_MULTI_RECORDING: '', CLASSROOM_FIXED_ROOMS: 'on', CLASSROOM_FIXED_ROOM_RECORDING: 'on',
+  // Gate B's own rule (each student's consent and pass): since 2026-11-29 only where this mode is set.
+  CLASSROOM_FIXED_ROOM_CONSENT: 'consent',
 });
 const server = await startAcademyServer({ port: 3277, secret, owners: [owner], name: 'classroom-rooms-gate-b' });
 const { origin, directory } = server;

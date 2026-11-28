@@ -31,8 +31,8 @@ import type { ClassroomDrive } from "./classroom-drive";
 import { distinctName, entryNameOf, rosterNameOf } from "./classroom-names";
 import { nameKeyOf } from "./classroom-display-names";
 import type { ClassroomProvider } from "./classroom-provider";
-import { LESSON_TIME_UP, PARTICIPANT_ALIAS, PARTICIPANT_DISPLAY_NAME, PARTICIPANT_ZOOM_HOST, roomRecordingOn } from "./classroom-fixed-room-facts";
-import { changeLessonAccess, consentPolicy, forRules, PERSON_CODE, roomMayRecordNow, stopRecordingForCancelledLesson } from "./classroom-service";
+import { fixedRoomOf, LESSON_ENDED, LESSON_TIME_UP, PARTICIPANT_ALIAS, PARTICIPANT_DISPLAY_NAME, PARTICIPANT_ZOOM_HOST, roomRecordingOn } from "./classroom-fixed-room-facts";
+import { changeLessonAccess, consentPolicy, forRules, PERSON_CODE, roomMayRecordNow, runClassroomTick, stopRecordingForCancelledLesson } from "./classroom-service";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
 import { personConsentProblem } from "../tools/recording-pathway/classroom/eligibility.mjs";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
@@ -40,7 +40,13 @@ import { deriveLesson } from "../tools/recording-pathway/classroom/lesson-state.
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
 import { LABELS } from "../tools/recording-pathway/classroom/live-dashboard.mjs";
 import type { ClassroomEvent, ClassroomLesson, ClassroomParticipant, ClassroomStore } from "./classroom-store";
-import { fixedRoomRecordingEnabled } from "./classroom-switches";
+import { fixedRoomNoticeOnly, fixedRoomRecordingEnabled } from "./classroom-switches";
+
+// Gate B's list of students, their own passes and consents (round 10, 2026-11-22): only where the
+// site may record fixed rooms and asks each student's own consent ("consent" mode). Since the
+// decision of 2026-11-28 (a notice, no tick box) a room records with a notice and has no list: none of
+// it exists then, as with recording off.
+const rosterOpen = () => fixedRoomRecordingEnabled() && !fixedRoomNoticeOnly();
 import { HOUSE_TIME_ZONE, LEGACY_LESSON_TIME_ZONE, wallIn } from "./zoned-time";
 
 // The most a room may hold (requirement 8); a room's own capacity is set between 2 and this.
@@ -266,7 +272,7 @@ export async function requestEntry({ store, roomId, key, name, pass, now }: { st
   if (!fixedRoomsEnabled()) return refused(404, "NOT_FOUND", "Not found");
   // A pass counts only while the site may record fixed rooms; otherwise it is ignored and the request
   // is what it was before Gate B (round 10 review: the same answers with the switch off).
-  if (typeof pass === "string" && pass && fixedRoomRecordingEnabled()) return requestWithPass({ store, roomId, pass, now });
+  if (typeof pass === "string" && pass && rosterOpen()) return requestWithPass({ store, roomId, pass, now });
   const room = await readRoom(store, roomId);
   // An older link of this very room is said as such (ask the teacher for the new one); a key of no
   // link of this room is the same as no room at all. The tutor link (2026-11-29) is one of the room's.
@@ -318,7 +324,7 @@ export async function requestEntry({ store, roomId, key, name, pass, now }: { st
 // the site may record fixed rooms at all; otherwise, and for a pass that is not on the room's list,
 // it is the same as no room (nothing tells a guesser that a room or a student exists).
 async function requestWithPass({ store, roomId, pass, now }: { store: ClassroomStore; roomId: unknown; pass: string; now: number }) {
-  if (!fixedRoomRecordingEnabled()) return refused(404, "NOT_FOUND", "Not found");
+  if (!rosterOpen()) return refused(404, "NOT_FOUND", "Not found");
   const room = await readRoom(store, roomId);
   const passHash = hashKey(pass.slice(0, 200));
   const member = room?.members.find((entry) => entry.passHash === passHash);
@@ -513,7 +519,7 @@ function boundMember(room: FixedRoom, request: RoomRequest, bindTo: unknown): { 
   if (!request.personCode && !asked) return { member: null };
   // With the site's switch off nothing records: the owner's word and a pass are both ignored and the
   // person is let in as anyone is, as before Gate B (round 10 review).
-  if (!fixedRoomRecordingEnabled()) return { member: null };
+  if (!rosterOpen()) return { member: null };
   if (request.personCode && asked && asked !== request.personCode) return { refusal: refused(409, "ALREADY_BOUND", "This request was made with another student's own pass") };
   const code = request.personCode ?? asked!;
   const member = room.members.find((entry) => entry.code === code) ?? null;
@@ -616,8 +622,18 @@ async function endLesson({ store, provider, drive, room, actor, now, timeUp = fa
   const lesson = await store.lesson(last.classLessonId);
   if (lesson && !lesson.cancelled) {
     if (timeUp) await remember(store, [{ source: "server", type: LESSON_TIME_UP, lessonId: lesson.id, roomId: room.id, endsAt: last.endsAt, occurredAt: now, receivedAt: now, key: `${LESSON_TIME_UP}:${lesson.id}` }]);
-    await changeLessonAccess({ store, lessonId: lesson.id, action: "cancel", now });
-    await stopRecordingForCancelledLesson({ store, provider, drive, lessonId: lesson.id, now });
+    if (fixedRoomNoticeOnly()) {
+      // 2026-11-29 (notice only): the ordinary end of a lesson, never a protective cancellation. Said on
+      // the lesson first (LESSON_ENDED), then the lesson is closed: everyone's page leaves at its next
+      // ask, the recording stops, every session ends, and the recording is filed as usual. The
+      // lesson's plan runs at once (a failure here leaves it to the next look or tick).
+      await remember(store, [{ source: "server", type: LESSON_ENDED, lessonId: lesson.id, roomId: room.id, reason: timeUp ? "time_up" : "owner", actor, occurredAt: now, receivedAt: now, key: `${LESSON_ENDED}:${lesson.id}` }]);
+      await changeLessonAccess({ store, lessonId: lesson.id, action: "cancel", now });
+      await runClassroomTick({ store, provider, drive, now, lessonIds: [lesson.id], workerId: `end-${lesson.id}` }).catch(() => undefined);
+    } else {
+      await changeLessonAccess({ store, lessonId: lesson.id, action: "cancel", now });
+      await stopRecordingForCancelledLesson({ store, provider, drive, lessonId: lesson.id, now });
+    }
   }
   await remember(store, [{ source: "server", type: "server.room_lesson_ended", lessonId: room.id, roomId: room.id, classLessonId: last.classLessonId, actor, ...(timeUp ? { reason: "time_up" } : {}), occurredAt: now, receivedAt: now, key: `server.room_lesson_ended:${room.id}:${last.classLessonId}` }]);
   return { status: 200, body: { ok: true, ended: last.classLessonId, ...(timeUp ? { reason: "time_up" } : {}) } };
@@ -636,6 +652,17 @@ export async function endLessonsPastTime({ store, provider, drive, now }: { stor
     if (answer.status === 200) ended.push(last.classLessonId);
   }
   return { ended };
+}
+
+// 2026-11-29: one fixed room's lesson ended if its time is over, as endLessonsPastTime does for every
+// room, for a look at the room (the site has no schedule to end it otherwise). True: ended now.
+export async function endFixedRoomLessonIfOver({ store, provider, drive, lessonId, now }: { store: ClassroomStore; provider: ClassroomProvider; drive: ClassroomDrive; lessonId: string; now: number }) {
+  if (!fixedRoomsEnabled()) return false;
+  const roomId = fixedRoomOf(await store.eventsFor([lessonId]));
+  const room = roomId ? await readRoom(store, roomId) : null;
+  const last = room?.lessons.at(-1);
+  if (!room || !last || last.ended || last.classLessonId !== lessonId || now < last.endsAt) return false;
+  return (await endLesson({ store, provider, drive, room, actor: "server:time-limit", now, timeUp: true })).status === 200;
 }
 
 // The lesson now, longer (the user, 2026-11-24): 30 more minutes each time, to at most 180 minutes from
@@ -708,7 +735,7 @@ const rosterClosed = () => refused(409, "RECORDING_NOT_AVAILABLE", "A room's lis
 const memberOf = (room: FixedRoom, code: unknown) => room.members.find((entry) => entry.code === String(code ?? "").trim()) ?? null;
 
 async function addMember({ store, room, code, name, actor, now }: { store: ClassroomStore; room: FixedRoom; code: unknown; name: unknown; actor: string; now: number }) {
-  if (!fixedRoomRecordingEnabled()) return rosterClosed();
+  if (!rosterOpen()) return rosterClosed();
   const clean = rosterCode(code);
   if (!clean) return refused(400, "INVALID_CODE", "Use the student's code: 1–20 letters, digits or hyphens (not a code the room made up)");
   // A name on a room's list also names files in Drive: English letters only (lib/classroom-names.ts).
@@ -732,7 +759,7 @@ async function addMember({ store, room, code, name, actor, now }: { store: Class
 // nobody in any more, and a request made with it and still waiting is no longer valid. Someone let in
 // with it stays (as with a room's link replaced): the iHear teacher takes them out if need be.
 async function reissuePass({ store, room, code, actor, now }: { store: ClassroomStore; room: FixedRoom; code: unknown; actor: string; now: number }) {
-  if (!fixedRoomRecordingEnabled()) return rosterClosed();
+  if (!rosterOpen()) return rosterClosed();
   const member = memberOf(room, code);
   if (!member) return refused(404, "NO_SUCH_MEMBER", "This student is not on the room's list");
   const pass = randomBytes(32).toString("base64url");
@@ -745,7 +772,7 @@ async function reissuePass({ store, room, code, actor, now }: { store: Classroom
 // Off the list: their pass asks nobody in any more. Someone in the room's lesson now stays in it
 // (taking a person out is its own step); their consent is not changed here (consent is its own record).
 async function removeMember({ store, room, code, actor, now }: { store: ClassroomStore; room: FixedRoom; code: unknown; actor: string; now: number }) {
-  if (!fixedRoomRecordingEnabled()) return rosterClosed();
+  if (!rosterOpen()) return rosterClosed();
   const member = memberOf(room, code);
   if (!member) return refused(404, "NO_SUCH_MEMBER", "This student is not on the room's list");
   if (!(await changeRoster({ store, room, fact: { type: "server.room_member_removed", code: member.code }, actor, now }))) {
@@ -759,7 +786,7 @@ export type FixedRoomAction = (typeof FIXED_ROOM_ACTIONS)[number];
 // The list's actions exist only while the site may record fixed rooms; otherwise they are unknown, as
 // before Gate B (round 10 review).
 const ROSTER_ACTIONS: readonly string[] = ["add_member", "reissue_pass", "remove_member"];
-const actionsNow = (): string[] => (fixedRoomRecordingEnabled() ? [...FIXED_ROOM_ACTIONS] : FIXED_ROOM_ACTIONS.filter((entry) => !ROSTER_ACTIONS.includes(entry)));
+const actionsNow = (): string[] => (rosterOpen() ? [...FIXED_ROOM_ACTIONS] : FIXED_ROOM_ACTIONS.filter((entry) => !ROSTER_ACTIONS.includes(entry)));
 
 // What an owner does with the fixed rooms (the iHear teacher, signed in). The route checks the
 // owner first; this checks again.
@@ -822,42 +849,72 @@ export async function fixedRoomLive({ store, provider, roomId, now }: { store: C
 
 // What an owner sees: each room, its lesson now, who waits and who was let in (with Zoom's word on
 // who is in, where Zoom has said so). Names are for the iHear teacher only; never a key or ticket.
+// 2026-11-29 (notice only): where a room's recording stands, for the iHear teacher's card, from its
+// lesson's own state: RECORDING (on, or asked to start, in the lesson now), PROCESSING (recorded: Zoom
+// or the filing is still at work), STORED (every recording of the lesson filed), FAILED (one could not
+// be filed or held back, or the start failed), NONE (nothing was recorded). files/stored: how many of
+// the lesson's recordings there are and how many are filed.
+type RecordingNow = { state: "RECORDING" | "PROCESSING" | "STORED" | "FAILED" | "NONE"; files: number; stored: number };
+function recordingStateOf(state: { recording: { status: string }; filing?: { status: string; files: number; stored: number } }, open: boolean): RecordingNow {
+  const status = String(state.recording.status);
+  const files = Number(state.filing?.files) || 0, stored = Number(state.filing?.stored) || 0;
+  const said = (value: RecordingNow["state"]): RecordingNow => ({ state: value, files, stored });
+  if (open && ["RECORDING", "START_REQUESTED", "PAUSED"].includes(status)) return said("RECORDING");
+  if (files > 0) {
+    const filing = String(state.filing?.status);
+    if (filing === "STORED" || filing === "DELETED") return said("STORED");
+    return said(["FAILED", "BLOCKED", "HELD"].includes(filing) ? "FAILED" : "PROCESSING");
+  }
+  if (status === "FAILED") return said("FAILED");
+  return said(["RECORDING", "START_REQUESTED", "PAUSED", "STOPPED", "POSSIBLY_STOPPED", "COMPLETED"].includes(status) ? "PROCESSING" : "NONE");
+}
+
 export async function fixedRoomsView({ store, now }: { store: ClassroomStore; now: number }) {
   const defs = await definitions(store);
   const ids = defs.map((event) => String(event.roomId));
   const events = ids.length ? await store.eventsFor(ids) : [];
   const rooms = defs.map((definition) => roomFrom(definition, events));
-  const lessonIds = rooms.map((room) => currentLesson(room, now)?.classLessonId).filter((id): id is string => Boolean(id));
+  // The lesson now; where the site may record fixed rooms, otherwise the room's last one (where its
+  // recording stands after the lesson: 2026-11-29).
+  const available = fixedRoomRecordingEnabled();
+  const shownLesson = (room: FixedRoom) => currentLesson(room, now) ?? (available ? room.lessons.at(-1) ?? null : null);
+  const lessonIds = rooms.map((room) => shownLesson(room)?.classLessonId).filter((id): id is string => Boolean(id));
   const lessons = new Map<string, ClassroomLesson>();
   for (const id of lessonIds) { const lesson = await store.lesson(id); if (lesson) lessons.set(id, lesson); }
   const lessonEvents = lessonIds.length ? await store.eventsFor(lessonIds) : [];
   // Gate B (round 10): only where the site may record fixed rooms, the room's list, who each request
   // and each person let in is on it, each person's consent as the recording rule reads it, and the
   // room's recording now (status prompts for the iHear teacher). Nothing of it with Gate B closed.
-  const available = fixedRoomRecordingEnabled();
+  const notice = available && fixedRoomNoticeOnly();
+  const roster = available && !notice;
   // Round 10 review: consent is read for the same people the recording rule counts: every student row
   // of the lesson (someone taken out keeps theirs and still counts), not only who is in the room now.
   const studentRows = (row: ClassroomLesson | null) => (row ? row.participants.filter((entry) => entry.role === "student" && entry.active !== false) : []);
-  const lessonCodes = available ? [...new Set([...lessons.values()].flatMap((row) => studentRows(row).map((entry) => entry.code)))] : [];
+  const lessonCodes = roster ? [...new Set([...lessons.values()].flatMap((row) => studentRows(row).map((entry) => entry.code)))] : [];
   const consents = lessonCodes.length ? await store.listConsents(lessonCodes) : [];
   const policy = consentPolicy();
   const consentOf = (code: string | null) => (code ? personConsentProblem(consents.find((record) => record.personCode === code) ?? null, policy, now) ?? "CONSENTED" : "CONSENT_MISSING");
   return rooms.map((room) => {
     const lesson = currentLesson(room, now);
-    const row = lesson ? lessons.get(lesson.classLessonId) ?? null : null;
+    const shown = shownLesson(room);
+    const row = shown ? lessons.get(shown.classLessonId) ?? null : null;
     const facts = row ? lessonEvents.filter((event) => event.lessonId === row.id) : [];
     const state = available && row ? deriveLesson(forRules(row, facts), facts, now) : null;
     const presentCodes = new Set(inRoom(room, now).map((request) => latestDecision(request)!.code));
-    const lacking = available ? [...new Set(studentRows(row).map((entry) => entry.code))].filter((code) => consentOf(code) !== "CONSENTED") : [];
+    const lacking = roster && lesson ? [...new Set(studentRows(row).map((entry) => entry.code))].filter((code) => consentOf(code) !== "CONSENTED") : [];
     return {
       id: room.id, label: room.label, createdAt: iso(room.createdAt), linkGeneration: room.links.at(-1)?.generation ?? 0, tutorLinkGeneration: room.tutorLinks.at(-1)?.generation ?? 0, capacity: room.capacity, form: room.form, minutes: room.minutes, entry: room.entry,
       recording: {
         on: room.recording, available,
-        ...(state ? {
+        // 2026-11-29: the room records with a notice (no list, no consents), and where its recording
+        // stands: in the lesson now, or after the last one (its files on their way to Drive or filed).
+        ...(notice ? { notice: true } : {}),
+        ...(notice && state ? { now: recordingStateOf(state, Boolean(lesson)), lessonId: row!.id, ...(lesson ? {} : { lastLesson: true }) } : {}),
+        ...(state && lesson ? {
           status: String(state.recording.status), label: RECORDING_LABELS[state.recording.status] ?? String(state.recording.status),
           anomalies: (state.anomalies ?? []).map((entry: { code: string; severity: string }) => ({ code: entry.code, severity: entry.severity })),
           // Without a valid consent: in the room now, and taken out but still counted in this lesson.
-          consentLacking: { inRoom: lacking.filter((code) => presentCodes.has(code)).length, takenOut: lacking.filter((code) => !presentCodes.has(code)) },
+          ...(roster ? { consentLacking: { inRoom: lacking.filter((code) => presentCodes.has(code)).length, takenOut: lacking.filter((code) => !presentCodes.has(code)) } } : {}),
         } : {}),
       },
       disabled: room.disabled,
@@ -866,16 +923,16 @@ export async function fixedRoomsView({ store, now }: { store: ClassroomStore; no
         lessonId: lesson.classLessonId, startedAt: iso(lesson.startedAt), endsAt: iso(lesson.endsAt),
         extendable: lesson.endsAt + EXTEND_MINUTES * 60_000 <= lesson.startedAt + LESSON_MAX_MINUTES * 60_000,
       } : null,
-      waiting: waiting(room, now).map((request) => ({ request: request.id, name: request.shown, at: iso(request.at), ...(available ? { student: request.personCode } : {}) })),
+      waiting: waiting(room, now).map((request) => ({ request: request.id, name: request.shown, at: iso(request.at), ...(roster ? { student: request.personCode } : {}) })),
       inRoom: inRoom(room, now).map((request) => {
         const decision = latestDecision(request)!;
         return {
           request: request.id, name: request.shown, code: decision.code, at: iso(decision.at), presence: presenceOf(row, lessonEvents, decision.code),
-          ...(available ? { student: decision.personCode, boundBy: decision.boundBy, consent: consentOf(decision.code) } : {}),
+          ...(roster ? { student: decision.personCode, boundBy: decision.boundBy, consent: consentOf(decision.code) } : {}),
         };
       }),
       // passIssuedAt: when the student's current pass was made (a pass replaced shows a new time).
-      ...(available ? { members: room.members.map((member) => ({ code: member.code, name: member.name, passIssuedAt: iso(member.at) })) } : {}),
+      ...(roster ? { members: room.members.map((member) => ({ code: member.code, name: member.name, passIssuedAt: iso(member.at) })) } : {}),
     };
   }).sort((a, b) => a.label.localeCompare(b.label));
 }

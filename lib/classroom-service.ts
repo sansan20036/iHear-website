@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { defaultConsentPolicy, getJoinEligibility, getRecordingEligibility, JOIN_WINDOW_AFTER_MS, JOIN_WINDOW_BEFORE_MS, personConsentProblem, roomNameOf, staffNoticeProblem } from "../tools/recording-pathway/classroom/eligibility.mjs";
 import { memberOf, roomMayRecordByMode, rowIn, targetOf, type BlockTarget } from "./classroom-block-rules";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
-import { fileRecording, ingestApiSnapshot, ingestHostReport, processJobs, storeEvent } from "../tools/recording-pathway/classroom/webhook-ingest.mjs";
+import { dedupeKeyOf, fileRecording, ingestApiSnapshot, ingestFacts, ingestHostReport, processJobs, storeEvent } from "../tools/recording-pathway/classroom/webhook-ingest.mjs";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
 import { cancellationKey, deriveLesson, dueReconciliations, planActions, TIMING } from "../tools/recording-pathway/classroom/lesson-state.mjs";
 // @ts-ignore - shared classroom logic, plain JavaScript tested with node --test.
@@ -12,10 +12,10 @@ import { buildDashboard, LABELS } from "../tools/recording-pathway/classroom/liv
 // @ts-ignore - shared classroom logic, plain JavaScript.
 import { answerLost, mayHaveReachedZoom, OPERATED } from "../tools/recording-pathway/classroom/operations.mjs";
 import type { ClassroomDrive } from "./classroom-drive";
-import { displayNameOf, fixedRoomOf, roomRecordingOn, shownCodeOf, timeUpOf, zoomHostOf } from "./classroom-fixed-room-facts";
+import { displayNameOf, fixedRoomOf, hostRecordingOf, ROOM_RECORDING_HOST, roomRecordingOn, shownCodeOf, timeUpOf, zoomHostOf } from "./classroom-fixed-room-facts";
 import type { ClassroomProvider } from "./classroom-provider";
 import type { ClassroomBlock, ClassroomBlockMember, ClassroomEvent, ClassroomLesson, ClassroomStore, OperationState, RecordingFile } from "./classroom-store";
-import { fixedRoomRecordingEnabled, sessionReportsEnabled, vendorDeletionEnabled } from "./classroom-switches";
+import { fixedRoomNoticeOnly, fixedRoomRecordingEnabled, sessionReportsEnabled, vendorDeletionEnabled } from "./classroom-switches";
 import { HOUSE_TIME_ZONE, LEGACY_LESSON_TIME_ZONE, parseClock, parseIsoDate, validTimeZone, wallIn, zonedInstant } from "./zoned-time";
 // @ts-ignore - the room channel's own code, plain JavaScript tested with node --test.
 import { anyOn, roomChannelSwitches } from "./room-channel/switches.mjs";
@@ -278,7 +278,8 @@ export function forRules(lesson: ClassroomLesson, events?: ClassroomEvent[]) {
   // two people confirmed in it (lesson-state.mjs). Without its facts it is read as an ordinary
   // lesson, which has no tutor and so never records either.
   if (!lesson.blockId && events && fixedRoomOf(events)) {
-    return { ...lesson, participants, fixedRoom: true, recordingDisabled: !(fixedRoomRecordingEnabled() && roomRecordingOn(events)) };
+    // 2026-11-29: noticeOnly, the decision of 11/28 (a notice at the door, no consent of anyone's own).
+    return { ...lesson, participants, fixedRoom: true, recordingDisabled: !(fixedRoomRecordingEnabled() && roomRecordingOn(events)), ...(fixedRoomNoticeOnly() ? { noticeOnly: true } : {}) };
   }
   if (!lesson.blockId) return { ...lesson, participants };
   return { ...lesson, participants, observersEnabled: true, recordingDisabled: !roomMayRecordByMode(lesson, events ?? []) };
@@ -432,7 +433,8 @@ export async function joinClassroom({ store, provider, lessonId, key, sessionEma
   // Gate B (round 8, 2026-11-21): 18.2 step 7 in a fixed room too. A live lesson keeps its decision,
   // so a person let in later without a valid consent of their own would be recorded: they get no
   // token while the lesson may be recording. With the switches off (as on the site) nothing changes.
-  if (participant?.role === "student" && fixedRoomOf(events)) {
+  // 2026-11-29: not where the room records with a notice (everyone was told at its door).
+  if (participant?.role === "student" && fixedRoomOf(events) && !fixedRoomNoticeOnly()) {
     const gate = await fixedRoomRecordingGate(store, lesson, participant.code, now, events);
     if (gate) {
       const blockedIn = lesson.id;
@@ -633,10 +635,16 @@ export async function classroomStatus({ store, lessonId, key, sessionEmail, now 
   const events = await store.eventsFor([lessonId]);
   const state = deriveLesson(forRules(lesson), events, now);
   const recording = recordingDecision(events);
+  // 2026-11-29 (notice only): a fixed room that records says so (everyone's badge; the room host's
+  // start and stop), with a room host's stop when that is the last word; and the asks of the people
+  // in it let the server look at the room now and then (look: the route's after-work, never shown).
+  const noticeRoom = Boolean(fixedRoomOf(events)) && fixedRoomNoticeOnly() && fixedRoomRecords(events);
   return {
     status: 200,
+    look: noticeRoom && lookDue(lesson, events, state, now),
     body: {
       ok: true,
+      ...(noticeRoom ? { roomRecording: { on: true, hostStopped: hostRecordingOf(events)?.on === false } } : {}),
       recordingAllowed: recording.allowed,
       recordingDecided: recording.decided,
       recording: { status: state.recording.status, basis: state.recording.basis, label: RECORDING_LABELS[state.recording.status] ?? state.recording.status },
@@ -646,6 +654,103 @@ export async function classroomStatus({ store, lessonId, key, sessionEmail, now 
       // page's "the lesson ends in … minutes" note.
       ...(fixedRoomOf(events) ? { endsAt: lesson.endsAt } : {}),
     },
+  };
+}
+
+// 2026-11-29 (the teacher's rule, notice only): a fixed room records from its second person with no
+// schedule (the site has none) and no word from Zoom (the online test site gets no webhook): while
+// people are in the room their pages ask for its status every 15 seconds, and those asks let the
+// server look at the room now and then. A look: the lesson ended if its time is over; Zoom's live
+// sessions of the lesson (kept as Zoom's own facts, as its notice would say); who is in the newest and
+// its recordings (the tick's reconciliation, now); then the lesson's plan (start, stop, end) as the
+// scheduled tick runs it. One look per lesson every ROOM_LOOK_MS while nothing records (so the second
+// person waits that long at most) and every ROOM_LOOK_RECORDING_MS while it does; the first ask takes
+// the turn (server.room_look, one key per turn) and the others go on.
+// Whether a fixed room's lesson may record by its switches (the site's and the room's), as forRules says.
+const fixedRoomRecords = (events: ClassroomEvent[]) => fixedRoomRecordingEnabled() && roomRecordingOn(events);
+export const ROOM_LOOK_MS = 20_000;
+export const ROOM_LOOK_RECORDING_MS = 120_000;
+const ROOM_LOOK = "server.room_look";
+function lookDue(lesson: ClassroomLesson, events: ClassroomEvent[], state: { recording: { status: string } }, now: number) {
+  if (lesson.cancelled) return false;
+  const every = ["RECORDING", "START_REQUESTED", "PAUSED"].includes(String(state.recording.status)) ? ROOM_LOOK_RECORDING_MS : ROOM_LOOK_MS;
+  const last = events.filter((event) => event.type === ROOM_LOOK).reduce((top, event) => Math.max(top, event.occurredAt), -Infinity);
+  return now - last >= every;
+}
+
+// asked: "status" (a page's ask, when due) or "host" (a room host's word: always, and without the
+// reconciliation, which the plan does not need to start or stop).
+export async function lookAtFixedRoom({ store, provider, drive, lessonId, now, asked = "status" }: {
+  store: ClassroomStore; provider: ClassroomProvider; drive: ClassroomDrive; lessonId: string; now: number; asked?: "status" | "host";
+}) {
+  const lesson = await store.lesson(lessonId);
+  if (!lesson || lesson.cancelled) return { looked: false };
+  const events = await store.eventsFor([lessonId]);
+  if (!fixedRoomOf(events) || !fixedRoomNoticeOnly() || !fixedRoomRecords(events)) return { looked: false };
+  if (asked === "status" && !lookDue(lesson, events, deriveLesson(forRules(lesson), events, now), now)) return { looked: false };
+  const turn = asked === "host" ? `host:${now}:${randomUUID()}` : String(Math.floor(now / ROOM_LOOK_MS));
+  if (!(await store.transaction((tx) => tx.insertEvent({ source: "server", type: ROOM_LOOK, lessonId, asked, occurredAt: now, receivedAt: now, key: `${ROOM_LOOK}:${lessonId}:${turn}` })))) return { looked: false };
+  // The lesson's time may be over: it is ended first (its own plan runs there), as the tick does.
+  const ended = await import("./classroom-fixed-rooms").then((fixed) => fixed.endFixedRoomLessonIfOver({ store, provider, drive, lessonId, now })).catch(() => false);
+  if (ended) return { looked: true, ended: true };
+  const found = provider.liveSessions ? await provider.liveSessions(lesson).catch(() => null) : null;
+  if (found?.length) {
+    await ingestFacts({
+      store,
+      facts: found.map((entry) => {
+        const fact = { source: "zoom_api", type: "session.started", lessonId, providerSessionId: entry.id, ...(entry.name ? { sessionName: entry.name } : {}), occurredAt: entry.startedAt ?? now, receivedAt: now };
+        return { ...fact, key: dedupeKeyOf(fact) };
+      }),
+    });
+  }
+  // A session the lesson knows as live that Zoom no longer lists (everyone left, so Zoom ended it):
+  // Zoom is asked about it, and its answer that it is over is kept as Zoom's own end. Without a
+  // webhook nothing else would say so, and a session thought live (and maybe recording) holds back
+  // the next session's start. Only when Zoom gave its list.
+  if (found && provider.observe) {
+    const listed = new Set(found.map((entry) => entry.id));
+    const known = deriveLesson(forRules(lesson, events), events, now).sessions as { id: string; live: boolean }[];
+    for (const entry of known.filter((session) => session.live && !listed.has(session.id))) {
+      const seen = await provider.observe(lesson, entry.id).catch(() => null);
+      if (seen?.live !== false) continue;
+      const fact = { source: "zoom_api", type: "session.ended", lessonId, providerSessionId: entry.id, occurredAt: now, receivedAt: now };
+      await ingestFacts({ store, facts: [{ ...fact, key: dedupeKeyOf(fact) }] });
+    }
+  }
+  if (asked === "status") {
+    const snapshot = await provider.snapshot(lesson).catch(() => null);
+    const stored = snapshot ? await ingestApiSnapshot({ snapshot: { ...snapshot, provider: provider.name }, now, store }) : { status: 503 };
+    await noteReconciliation(store, lesson.id, stored, snapshot, now);
+  }
+  await runClassroomTick({ store, provider, drive, now, lessonIds: [lessonId], workerId: `room-look-${lessonId}` });
+  return { looked: true, sessions: found ? found.length : null };
+}
+
+// 2026-11-29 (the teacher's choice: the tutor link): a room host starts or stops the fixed room's
+// recording from the classroom page. Only someone let in with the room's tutor link (Zoom's host or a
+// manager, by the server's own fact), only where the room records with a notice and while its lesson
+// runs. The word is kept (server.room_recording_host) and the lesson's plan carries it out at once: on
+// starts it in the session the lesson is in, even with one person in; off stops it, and nothing starts
+// again until a room host says on. The answer is where the recording stands after that.
+export async function setFixedRoomRecordingByHost({ store, provider, drive, lessonId, key, on, now }: {
+  store: ClassroomStore; provider: ClassroomProvider; drive: ClassroomDrive; lessonId: string; key?: string | null; on: unknown; now: number;
+}) {
+  if (on !== true && on !== false) return { status: 400, body: { error: "Say on: true or false", code: "INVALID_SWITCH" } };
+  const lesson = await store.lesson(lessonId);
+  if (!lesson) return { status: 404, body: { error: "Lesson not found", code: "LESSON_NOT_FOUND" } };
+  const { participant, decision } = await admitted(store, lesson, key, null, now);
+  if (!decision.allowed || !participant) return { status: 403, body: { error: "You cannot see this classroom", code: await shownRefusal(store, lesson, decision.reason) } };
+  const events = await store.eventsFor([lesson.id]);
+  if (!fixedRoomOf(events) || !fixedRoomNoticeOnly()) return { status: 404, body: { error: "Not found", code: "NOT_FOUND" } };
+  if (!zoomHostOf(events, participant.code)) return { status: 403, body: { error: "Only someone let in with the room's tutor link may do this", code: "NOT_A_ROOM_HOST" } };
+  if (!fixedRoomRecords(events)) return { status: 409, body: { error: "This room does not record", code: "RECORDING_OFF" } };
+  await serverEvent(store, [{ source: "server", type: ROOM_RECORDING_HOST, lessonId: lesson.id, on, participantCode: participant.code, occurredAt: now, receivedAt: now, key: `${ROOM_RECORDING_HOST}:${lesson.id}:${now}:${randomUUID()}` }]);
+  await lookAtFixedRoom({ store, provider, drive, lessonId: lesson.id, now, asked: "host" }).catch(() => undefined);
+  const after = await store.eventsFor([lesson.id]);
+  const state = deriveLesson(forRules(lesson), after, now);
+  return {
+    status: 200,
+    body: { ok: true, on, roomRecording: { on: true, hostStopped: !on }, recording: { status: state.recording.status, basis: state.recording.basis, label: RECORDING_LABELS[state.recording.status] ?? state.recording.status } },
   };
 }
 

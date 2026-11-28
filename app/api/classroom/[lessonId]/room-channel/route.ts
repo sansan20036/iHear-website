@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { isSameOrigin } from "../../../../../lib/admin-auth";
 import { fixedRoomsEnabled } from "../../../../../lib/classroom-fixed-rooms";
 import { personAndPlaceLimit } from "../../../../../lib/classroom-rate-limit";
-import { classroomStatus } from "../../../../../lib/classroom-service";
+import { classroomDrive } from "../../../../../lib/classroom-drive";
+import { classroomProvider } from "../../../../../lib/classroom-provider";
+import { classroomStatus, lookAtFixedRoom } from "../../../../../lib/classroom-service";
 import { classroomStore } from "../../../../../lib/classroom-store";
 import { withRateLimitHeaders } from "../../../../../lib/rate-limit";
 import { NO_STORE_HEADERS } from "../../../../../lib/response-headers";
@@ -66,7 +68,12 @@ export async function POST(request: Request, context: Context) {
     // the lesson's status in this answer, exactly as the status route would answer this person now
     // ({ status, body }), so that it needs no request of its own for it. Only when asked: it reads
     // what the status route reads.
-    const lessonStatus = body.status === true ? await classroomStatus({ store: classroomStore(), lessonId, key, sessionEmail: null, now }).then(({ status, body: said }) => ({ status, body: said }), () => ({ status: 503, body: { error: "The classroom is temporarily unavailable" } })) : null;
+    // 2026-11-29: and, as the status route does, a fixed room that records with a notice is looked at
+    // after this answer when due (lookAtFixedRoom).
+    const lessonStatus = body.status === true ? await classroomStatus({ store: classroomStore(), lessonId, key, sessionEmail: null, now }).then((result) => {
+      if ("look" in result && result.look) after(() => lookAtFixedRoom({ store: classroomStore(), provider: classroomProvider(), drive: classroomDrive(), lessonId, now: Date.now() }).then(() => undefined, () => undefined));
+      return { status: result.status, body: result.body };
+    }, () => ({ status: 503, body: { error: "The classroom is temporarily unavailable" } })) : null;
     // you: the person asking, as the room knows them (their place on the lesson's list), so a page
     // knows its own lines and its own turn. on: which parts this classroom offers now. people: with
     // the share turn, who is in the lesson now and the name the room shows for each (the turn can

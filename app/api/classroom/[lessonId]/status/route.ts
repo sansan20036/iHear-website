@@ -1,11 +1,12 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 // @ts-ignore - auth.js is the existing Auth.js configuration.
 import { auth } from "../../../../../auth.js";
 import { isSameOrigin } from "../../../../../lib/admin-auth";
 import { normalizeEmail } from "../../../../../lib/admins";
+import { classroomDrive } from "../../../../../lib/classroom-drive";
 import { classroomProvider } from "../../../../../lib/classroom-provider";
-import { classroomStatus } from "../../../../../lib/classroom-service";
+import { classroomStatus, lookAtFixedRoom } from "../../../../../lib/classroom-service";
 import { classroomStore } from "../../../../../lib/classroom-store";
 import { lessonDoorLimit } from "../../../../../lib/classroom-rate-limit";
 import { withRateLimitHeaders } from "../../../../../lib/rate-limit";
@@ -37,6 +38,9 @@ export async function POST(request: Request, context: Context) {
   }
   try {
     const result = await classroomStatus({ store: classroomStore(), lessonId, key, sessionEmail, now: Date.now() });
+    // 2026-11-29: a fixed room that records with a notice is looked at after this answer, when due
+    // (lookAtFixedRoom: its second person starts the recording). Nothing of it changes this answer.
+    if ("look" in result && result.look) after(() => lookAtFixedRoom({ store: classroomStore(), provider: classroomProvider(), drive: classroomDrive(), lessonId, now: Date.now() }).then(() => undefined, () => undefined));
     return respond(result.body, result.status);
   } catch {
     return respond({ error: "The classroom is temporarily unavailable" }, 503);

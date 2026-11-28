@@ -208,6 +208,20 @@ export function zoomVideoSdkProvider(config: ZoomVideoSdkConfig, options: Option
       }
       return { sessions: sessions.length, userKeys: [...keys], others };
     },
+    // 2026-11-29 (fixed rooms, notice only): the lesson's live sessions by Zoom's word: its live sessions
+    // whose key is the lesson's id (the token's session_key, which every generation of the room
+    // carries), with their names and start times. Read only; null: Zoom would not say now.
+    async liveSessions(lesson) {
+      const day = (offset: number) => new Date(now() + offset).toISOString().slice(0, 10);
+      const listed = await request("GET", `/videosdk/sessions?type=live&from=${day(-86_400_000)}&to=${day(86_400_000)}&page_size=300`);
+      if (listed.status !== 200) return null;
+      return ((json(listed.body)?.sessions as Record<string, unknown>[] | undefined) ?? [])
+        .filter((entry) => entry.session_key === lesson.id && typeof entry.id === "string" && entry.id)
+        .map((entry) => {
+          const started = typeof entry.start_time === "string" ? Date.parse(entry.start_time) : NaN;
+          return { id: String(entry.id), name: typeof entry.session_name === "string" && entry.session_name ? entry.session_name : null, startedAt: Number.isFinite(started) ? started : null };
+        });
+    },
     // The current session's details and people (as past once it has ended), its recordings, and
     // the recordings of any earlier session whose files are not known yet. Recordings are asked
     // for even when Zoom no longer describes the session.

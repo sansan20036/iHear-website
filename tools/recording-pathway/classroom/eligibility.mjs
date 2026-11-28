@@ -80,6 +80,10 @@ export function getRecordingEligibility({ lesson, consents, notices, policy, now
     // in it (lesson-state.mjs). Two people in a room is never a consent.
     if (lesson.fixedRoom === true) {
       if (!students.length) return refuse(['ROSTER_INCOMPLETE']);
+      // 2026-11-29 (the user's and the teacher's decision of 11/28): a notice at the room's door, no
+      // consent of anyone's own (noticeOnly, set by the server's forRules). The switches still decide
+      // (recordingDisabled above) and the plan still waits for two people (lesson-state.mjs).
+      if (lesson.noticeOnly === true) return { eligible: true, reason: 'NOTICE_ONLY', consentVersion: policy.consentVersion };
       const missing = students.map(student => consentProblem(consents.find(record => record.participantId === student.id), policy, now)).filter(Boolean);
       if (missing.length) return refuse(missing);
       return { eligible: true, reason: 'ALL_CONSENTED', consentVersion: policy.consentVersion };
