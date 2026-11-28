@@ -54,8 +54,8 @@ export const PILOT_OPTIONAL = {
 const ZOOM_REQUIRED = ['CLASSROOM_PROVIDER', 'ZOOM_VIDEO_SDK_KEY', 'ZOOM_VIDEO_SDK_SECRET', 'ZOOM_VIDEO_SDK_API_KEY', 'ZOOM_VIDEO_SDK_API_SECRET', 'ZOOM_VIDEO_SDK_WEBHOOK_SECRET'];
 export const LESSONS_REQUIRED = Object.fromEntries(ZOOM_REQUIRED.map(name => [name, PILOT_REQUIRED[name]]));
 export const RECORDING_SETTINGS = Object.keys({ ...PILOT_REQUIRED, ...PILOT_OPTIONAL }).filter(name => !ZOOM_REQUIRED.includes(name) && name !== 'CRON_SECRET');
-// The fixed rooms and their own board, public chat and share turn (the user's GO of 2026-11-28
-// ~22:55, 「同意上線，搬到東京」, after the teacher confirmed the 24 points): allowed in production,
+// The fixed rooms and their own board, public chat and share turn (the user's GO of 2026-11-28,
+// before 22:28 Taipei, 「同意上線，搬到東京」, after the teacher confirmed the 24 points): allowed in production,
 // each exactly "on" when set. Fixed rooms' recording and the permanent entry stay forbidden below.
 export const FIXED_ROOM_SWITCHES = {
   CLASSROOM_FIXED_ROOMS: { exact: 'on' }, CLASSROOM_ROOM_BOARD: { exact: 'on' },
