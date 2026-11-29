@@ -8,7 +8,7 @@ type Copy = {
   clear: string; clearAsk: string; clearYes: string; clearNo: string; undoClear: string; undoClearUntil: (seconds: number) => string; sending: (count: number) => string;
   chat: string; chatPublic: string; chatDeleted: string; chatEmpty: string; chatLabel: string; chatPlaceholder: string; chatSend: string; chatYou: string; chatEnded: string;
   chatLeft: (count: number) => string;
-  shareBusy: string; shareOffered: string; shareLost: string; shareNotStarted: string;
+  shareBusy: string; shareOffered: string; shareLost: string; shareNotStarted: string; shareElsewhere: string;
   turn: string; turnShare: string; turnStop: string; turnNobody: string; turnYou: string; turnSomeone: string; turnHolder: (name: string) => string;
   turnOfferedYou: string; turnTake: string; turnOfferedTo: (name: string) => string; turnGiveTo: string; turnChoose: string; turnGive: string; turnNoOne: string;
   reconnecting: string; ended: string; stopped: string; notOffered: string;
@@ -26,7 +26,7 @@ export const roomChannelCopy: Record<ClassroomLocale, Copy> = {
     chatEmpty: "No messages yet.", chatLabel: "Message", chatPlaceholder: "Type a message to everyone", chatSend: "Send", chatYou: "You", chatEnded: "The lesson has ended. The messages were deleted.",
     chatLeft: (count) => `${count} left`,
     shareBusy: "Someone else is sharing now. Please wait until they stop.", shareOffered: "The share was handed to someone else. Please wait a moment.",
-    shareLost: "Your share was stopped: the connection was lost for too long.", shareNotStarted: "The share did not start.",
+    shareLost: "Your share was stopped: the connection was lost for too long.", shareNotStarted: "The share did not start.", shareElsewhere: "You are already sharing from another window. Stop the share there first.",
     turn: "Screen sharing", turnShare: "Share my screen", turnStop: "Stop sharing", turnNobody: "Nobody is sharing now.", turnYou: "You are sharing now.", turnSomeone: "Someone",
     turnHolder: (name) => `${name} is sharing now.`, turnOfferedYou: "The share was handed to you. Start within 10 seconds.", turnTake: "Start sharing",
     turnOfferedTo: (name) => `The share was handed to ${name}.`, turnGiveTo: "Hand the share to", turnChoose: "Choose a person", turnGive: "Hand over", turnNoOne: "Nobody else is in the classroom.",
@@ -49,7 +49,7 @@ export const roomChannelCopy: Record<ClassroomLocale, Copy> = {
     chatEmpty: "還沒有訊息。", chatLabel: "訊息", chatPlaceholder: "輸入要給所有人的訊息", chatSend: "送出", chatYou: "你", chatEnded: "課程已結束，訊息已刪除。",
     chatLeft: (count) => `還可以輸入 ${count} 個字`,
     shareBusy: "現在有其他人在分享，請等對方停止後再試。", shareOffered: "分享權已交給另一位，請稍等一下。",
-    shareLost: "你的分享已停止：連線中斷太久了。", shareNotStarted: "分享沒有開始。",
+    shareLost: "你的分享已停止：連線中斷太久了。", shareNotStarted: "分享沒有開始。", shareElsewhere: "你已經在另一個視窗分享畫面了，請先在那裡停止分享。",
     turn: "畫面分享", turnShare: "分享我的畫面", turnStop: "停止分享", turnNobody: "現在沒有人在分享。", turnYou: "現在是你在分享。", turnSomeone: "有人",
     turnHolder: (name) => `${name} 正在分享。`, turnOfferedYou: "分享權已交給你，請在 10 秒內開始分享。", turnTake: "開始分享",
     turnOfferedTo: (name) => `分享權已交給 ${name}。`, turnGiveTo: "把分享權交給", turnChoose: "選一位", turnGive: "轉交", turnNoOne: "教室裡沒有其他人。",
@@ -72,7 +72,7 @@ export const roomChannelCopy: Record<ClassroomLocale, Copy> = {
     chatEmpty: "还没有消息。", chatLabel: "消息", chatPlaceholder: "输入要给所有人的消息", chatSend: "发送", chatYou: "你", chatEnded: "课程已结束，消息已删除。",
     chatLeft: (count) => `还可以输入 ${count} 个字`,
     shareBusy: "现在有其他人在分享，请等对方停止后再试。", shareOffered: "分享权已交给另一位，请稍等一下。",
-    shareLost: "你的分享已停止：连接中断太久了。", shareNotStarted: "分享没有开始。",
+    shareLost: "你的分享已停止：连接中断太久了。", shareNotStarted: "分享没有开始。", shareElsewhere: "你已经在另一个窗口共享屏幕了，请先在那里停止共享。",
     turn: "屏幕共享", turnShare: "共享我的屏幕", turnStop: "停止共享", turnNobody: "现在没有人在共享。", turnYou: "现在是你在共享。", turnSomeone: "有人",
     turnHolder: (name) => `${name} 正在共享。`, turnOfferedYou: "共享权已交给你，请在 10 秒内开始共享。", turnTake: "开始共享",
     turnOfferedTo: (name) => `共享权已交给 ${name}。`, turnGiveTo: "把共享权交给", turnChoose: "选一位", turnGive: "转交", turnNoOne: "教室里没有其他人。",
@@ -93,5 +93,6 @@ export function roomChannelNoticeText(locale: ClassroomLocale, notice: RoomChann
   const text = roomChannelCopy[locale];
   if (notice.code === "LOST") return text.shareLost;
   if (notice.code === "NOT_STARTED") return text.shareNotStarted;
+  if (notice.code === "ELSEWHERE") return text.shareElsewhere;
   return text.refused[notice.code] ?? text.refusedOther(notice.code);
 }

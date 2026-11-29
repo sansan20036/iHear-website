@@ -535,6 +535,57 @@ test('SC-8: the page that shares goes away (closed, reloaded): its turn is free 
   assert.deepEqual([again.client.view().stopped, again.client.parting({ turn: true })], ['NOT_IN_ROOM', null]);
 });
 
+test('SC-9: the person already shares from another window of theirs: a second window starts nothing and says so (finding C)', async () => {
+  const w = world();
+  const first = sharer(w, 'P-1'), second = sharer(w, 'P-1'), b = sharer(w, 'P-2');
+  await w.advance(200);
+  assert.equal(await after(w, first.control.start()), true);
+  // Zoom lists the person as sharing, in every window that looks.
+  for (const page of [first, second, b]) page.stand.zoomLists(['P-1']);
+  await w.advance(600);
+  assert.equal(second.client.view().turn.mine, true, 'the turn is the person\'s, so the second window reads it as its own');
+
+  // The second window presses share: nothing is asked of the browser, nothing of the server, and it says why.
+  const asked = w.requests.get('P-1').filter(request => request.sent > 0).length;
+  assert.equal(await after(w, second.control.start()), false);
+  assert.deepEqual([second.stand.calls.start, second.control.sharing, second.control.holding], [0, false, false]);
+  assert.deepEqual(second.said.filter(what => what.notice).map(what => what.notice), ['ELSEWHERE']);
+  assert.equal(w.requests.get('P-1').filter(request => request.sent > 0).length, asked, 'the second window sent no claim');
+  // The first window's share goes on, past the lease.
+  await w.advance(TURN_LIMITS.leaseMs + 2000, 250);
+  assert.deepEqual([first.control.sharing, first.stand.calls.stop, b.client.view().turn.holder], [true, 0, 'P-1']);
+
+  // The first window stops. Now the second may share, and it keeps the turn itself.
+  await after(w, first.control.stop());
+  for (const page of [first, second, b]) page.stand.zoomLists([]);
+  await w.advance(600);
+  assert.equal(await after(w, second.control.start()), true);
+  second.stand.zoomLists(['P-1']);
+  await w.advance(TURN_LIMITS.leaseMs + 2000, 250);
+  assert.deepEqual([second.control.sharing, b.client.view().turn.holder], [true, 'P-1']);
+});
+
+test('SC-10: a turn left behind by a window that went away without a word: the person\'s new window asks for it and keeps it past the lease', async () => {
+  const w = world();
+  const gone = sharer(w, 'P-1'), b = sharer(w, 'P-2');
+  await w.advance(200);
+  assert.equal(await after(w, gone.control.start()), true);
+  // The window is gone at once (a crash, the power): no last request, so the turn stays the person's until its lease runs out.
+  gone.client.stop();
+  const fresh = sharer(w, 'P-1');
+  await w.advance(600);
+  assert.deepEqual([fresh.client.view().turn.mine, fresh.control.holding], [true, false]);
+
+  // Zoom lists nobody for them (the old window is gone), so the new window may share: it asks for the turn like any other time.
+  assert.equal(await after(w, fresh.control.start()), true);
+  assert.deepEqual([fresh.stand.calls.start, fresh.control.sharing], [1, true]);
+  fresh.stand.zoomLists(['P-1']);
+  // It says "still sharing" itself: the share is still there long after the old window's lease would have run out.
+  await w.advance(TURN_LIMITS.leaseMs * 2, 250);
+  assert.deepEqual([fresh.control.sharing, fresh.stand.calls.stop, b.client.view().turn.holder], [true, 0, 'P-1']);
+  assert.deepEqual(fresh.said.filter(what => what.notice), []);
+});
+
 test('CL-10: who is in the lesson, as the server names them: the page has the list, hears of a change once, and takes nothing that is not a person', async () => {
   const w = world();
   const a = w.page('P-1');
