@@ -5,9 +5,10 @@
 // and back through the sign-in route's address; the card then names the account and the folder the
 // site made, says only the owner can open it, and 「中斷連接」 forgets the grant. Proves our pages and
 // checks, not Google.
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, expect as playwrightExpect } from '@playwright/test';
-import { screenshotSafely, setSession, startAcademyServer } from './helpers/academy-smoke.mjs';
+import { redactLinks, screenshotSafely, setSession, startAcademyServer, withoutLinkKeys } from './helpers/academy-smoke.mjs';
 import { startMockDrive } from '../tools/recording-pathway/drive-test/mock-drive-server.mjs';
 
 const expect = playwrightExpect.configure({ timeout: 15_000 });
@@ -121,9 +122,12 @@ try {
   failure = error;
   report.status = 'FAIL';
 } finally {
+  report.finishedAt = new Date().toISOString();
+  await writeFile(path.join(directory, 'report.json'), `${redactLinks(JSON.stringify(report, null, 2))}\n`);
   await browser?.close();
   server.child.kill();
   await google.close();
-  console.log(JSON.stringify({ status: report.status, checks: report.checks.map((entry) => `${entry.id} ${entry.status}`), externalRequests: report.externalRequests.length, pageProblems: report.pageProblems }, null, 2));
+  console.log(`${report.status}: ${report.checks.map((entry) => `${entry.id} ${entry.status}`).join(', ')}; requests elsewhere ${report.externalRequests.length}; page problems ${report.pageProblems.length}`);
+  console.log(`Report and screenshots: ${directory}`);
 }
-if (failure) { console.error(failure); process.exitCode = 1; }
+if (failure) throw withoutLinkKeys(failure);
