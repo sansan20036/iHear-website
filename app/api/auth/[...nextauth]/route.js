@@ -5,7 +5,17 @@ import {
   withRateLimitHeaders,
 } from "../../../../lib/rate-limit";
 
-export const GET = handlers.GET;
+// 2026-11-29: an owner's 「連接 Google Drive」 comes back from Google to this route's registered
+// address. Only a return carrying the site's sealed connect cookie, with Google's state matching
+// it, is the Drive connection's (lib/classroom-drive-connect.ts); every other request is Auth.js's.
+export async function GET(request, context) {
+  if (new URL(request.url).pathname === "/api/auth/callback/google" && (request.headers.get("cookie") || "").includes("ihear-drive-connect=")) {
+    const { driveConnectReturn } = await import("../../../../lib/classroom-drive-connect");
+    const answer = await driveConnectReturn(request);
+    if (answer) return answer;
+  }
+  return handlers.GET(request, context);
+}
 
 export async function POST(request, context) {
   const decision = await enforceRateLimit(request, RATE_LIMIT_POLICIES.auth);

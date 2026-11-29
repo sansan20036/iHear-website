@@ -7,6 +7,8 @@ import { createGoogleDrive } from "../tools/recording-pathway/classroom/google-d
 import { FAILURE, FilingError } from "../tools/recording-pathway/classroom/recording-filing.mjs";
 // @ts-ignore - the test sign-in's token handling (Desktop client, drive.file only), tested with node --test.
 import { DRIVE_FILE_SCOPE, GOOGLE, tokenProvider } from "../tools/recording-pathway/drive-test/oauth.mjs";
+import { siteDriveGrant, siteDriveGrantMode, siteTokenProvider, type SiteGrant } from "./classroom-drive-grant";
+import { classroomStore } from "./classroom-store";
 
 // Where finished recordings are filed: a local folder standing in for Google Drive (local), or
 // Google Drive itself for the local recording test (google). The stand-in keeps the behaviour the
@@ -207,12 +209,31 @@ function googleAddress(value: string | undefined, google: string) {
  * CLASSROOM_GOOGLE_REFRESH_TOKEN), files only under CLASSROOM_DRIVE_PARENT_FOLDER_ID, and uses the
  * grant only while Google states it is exactly drive.file. Nothing else changes.
  */
-export function googleClassroomDrive(env: Record<string, string | undefined>, { fetchImpl = globalThis.fetch, siteFolder = process.cwd() }: { fetchImpl?: typeof fetch; siteFolder?: string } = {}): ClassroomDrive {
+export function googleClassroomDrive(env: Record<string, string | undefined>, { fetchImpl = globalThis.fetch, siteFolder = process.cwd(), siteGrant }: { fetchImpl?: typeof fetch; siteFolder?: string; siteGrant?: () => Promise<SiteGrant> } = {}): ClassroomDrive {
   const production = env.CLASSROOM_DRIVE_GRANT === "production";
-  if ((env.VERCEL || env.VERCEL_ENV || env.NETLIFY) && !production) throw new ClassroomDriveUnavailableError("Google Drive filing runs only in the local recording test until a production grant is approved");
+  // 2026-11-29: the site's own grant (CLASSROOM_DRIVE_GRANT=site, lib/classroom-drive-grant.ts): an
+  // owner connected Drive on the fixed rooms page; the token and the folder come from the store.
+  const site = siteDriveGrantMode(env);
+  if ((env.VERCEL || env.VERCEL_ENV || env.NETLIFY) && !production && !site) throw new ClassroomDriveUnavailableError("Google Drive filing runs only in the local recording test until a production grant is approved");
   const endpoint = googleAddress(env.CLASSROOM_GOOGLE_TOKEN_ENDPOINT, GOOGLE.token);
   let accessToken: () => Promise<string>;
-  if (production) {
+  // The site's grant, read once (and again after a failure: an owner may connect in between).
+  let siteFolderId: (() => Promise<string>) | null = null;
+  if (site) {
+    if (!siteGrant) throw new ClassroomDriveUnavailableError("The site's own Drive grant needs the classroom store");
+    let loaded: Promise<SiteGrant> | null = null;
+    const grant = () => {
+      loaded ??= siteGrant().catch((error: unknown) => { loaded = null; throw error; });
+      return loaded;
+    };
+    let provider: (() => Promise<string>) | null = null;
+    accessToken = async () => {
+      const current = await grant();
+      provider ??= siteTokenProvider(current, env, fetchImpl);
+      return provider();
+    };
+    siteFolderId = async () => (await grant()).folderId;
+  } else if (production) {
     const [clientId, clientSecret, refreshToken] = ["CLASSROOM_GOOGLE_CLIENT_ID", "CLASSROOM_GOOGLE_CLIENT_SECRET", "CLASSROOM_GOOGLE_REFRESH_TOKEN"].map((name) => (env[name] || "").trim());
     if (!clientId || !clientSecret || !refreshToken) throw new ClassroomDriveUnavailableError("The production grant needs CLASSROOM_GOOGLE_CLIENT_ID, CLASSROOM_GOOGLE_CLIENT_SECRET and CLASSROOM_GOOGLE_REFRESH_TOKEN");
     if (!driveParentFolderId(env)) throw new ClassroomDriveUnavailableError("The production grant files only under the folder named by CLASSROOM_DRIVE_PARENT_FOLDER_ID");
@@ -223,14 +244,15 @@ export function googleClassroomDrive(env: Record<string, string | undefined>, { 
     accessToken = tokenProvider({ clientFile, tokenFile, fetchImpl, requireScope: DRIVE_FILE_SCOPE, endpoint });
   }
   const rootName = (env.CLASSROOM_DRIVE_ROOT_NAME || GOOGLE_TEST_ROOT_NAME).trim();
-  if (!production && (!rootName.startsWith("[測試] ") || rootName.length > 100)) throw new ClassroomDriveUnavailableError("The test folder's name starts with \"[測試] \"");
+  if (!production && !site && (!rootName.startsWith("[測試] ") || rootName.length > 100)) throw new ClassroomDriveUnavailableError("The test folder's name starts with \"[測試] \"");
   const drive = createGoogleDrive({ accessToken, fetchImpl, apiBase: googleAddress(env.CLASSROOM_GOOGLE_API_BASE, "https://www.googleapis.com") });
-  // The folder recordings go under: the parent folder named by configuration (P3-Multi, 第五部分 8),
-  // or else the test folder, found or made once (and again after a failure).
-  const parentId = driveParentFolderId(env);
+  // The folder recordings go under: the site's grant's folder (made when an owner connected), the
+  // parent folder named by configuration (P3-Multi, 第五部分 8), or else the test folder, found or
+  // made once (and again after a failure).
+  const parentId = site ? null : driveParentFolderId(env);
   let root: Promise<string> | null = null;
   const rootId = () => {
-    root ??= (parentId ? Promise.resolve(parentId) : drive.ensureFolder("root", rootName)).catch((error: unknown) => { root = null; throw error; });
+    root ??= (siteFolderId ? siteFolderId() : parentId ? Promise.resolve(parentId) : drive.ensureFolder("root", rootName)).catch((error: unknown) => { root = null; throw error; });
     return root;
   };
   return {
@@ -276,7 +298,7 @@ export function classroomDrive(): ClassroomDrive {
     const quota = Number(process.env.CLASSROOM_DRIVE_LOCAL_QUOTA_BYTES || "");
     return createLocalDrive(path.join(directory, "synthetic-drive"), { quotaLimit: Number.isFinite(quota) && quota > 0 ? quota : null });
   }
-  if (kind === "google") return googleClassroomDrive(process.env);
+  if (kind === "google") return googleClassroomDrive(process.env, { siteGrant: () => siteDriveGrant(classroomStore(), process.env) });
   if (!kind) return noRecordingDestination();
   throw new ClassroomDriveUnavailableError("Unknown recording destination (CLASSROOM_DRIVE is local or google, or unset)");
 }

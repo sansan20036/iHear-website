@@ -99,6 +99,14 @@ export async function authorize({ clientFile, tokenFile, endpoints = GOOGLE, ope
   }
 }
 
+// The scopes that only say who the account is (Google's sign-in scopes): they read no files.
+export const IDENTITY_SCOPES = Object.freeze(['openid', 'email', 'profile', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile']);
+// A grant's scopes hold `scope` and nothing else but identity scopes (2026-11-29, the site's grant).
+export function scopeWithin(granted, scope) {
+  const parts = String(granted ?? '').split(/\s+/).filter(Boolean);
+  return Boolean(scope) && parts.includes(scope) && parts.every(part => part === scope || IDENTITY_SCOPES.includes(part));
+}
+
 // Access tokens from the saved refresh token, renewed a minute before they expire. A refused
 // refresh (revoked, expired after 7 days in Testing) is DRIVE_AUTH: filing pauses. With
 // `requireScope`, a grant whose scopes are not exactly that one is refused the same way, both as
@@ -106,10 +114,13 @@ export async function authorize({ clientFile, tokenFile, endpoints = GOOGLE, ope
 // With `grant` (the approved production grant, 2026-11-09) the client and the refresh token come
 // from the site's configuration instead of the two files, and Google's answer must state the
 // scope, which must be exactly the one allowed: nothing is assumed about a grant not seen.
-/** @param {{ clientFile?: string, tokenFile?: string, grant?: { clientId: string, clientSecret: string, refreshToken: string } | null, endpoint?: string, fetchImpl?: typeof fetch, requireScope?: string | null }} input */
-export function tokenProvider({ clientFile, tokenFile, grant = null, endpoint = GOOGLE.token, fetchImpl = globalThis.fetch, requireScope = null }) {
+// With `allowIdentityScopes` (the site's own grant, 2026-11-29: an owner connects Drive through the
+// site's Google sign-in client, which Google may answer with the sign-in's identity scopes as well):
+// the one scope allowed plus, at most, the scopes that only name the account (scopeWithin).
+/** @param {{ clientFile?: string, tokenFile?: string, grant?: { clientId: string, clientSecret: string, refreshToken: string } | null, endpoint?: string, fetchImpl?: typeof fetch, requireScope?: string | null, allowIdentityScopes?: boolean }} input */
+export function tokenProvider({ clientFile, tokenFile, grant = null, endpoint = GOOGLE.token, fetchImpl = globalThis.fetch, requireScope = null, allowIdentityScopes = false }) {
   let cached = null;
-  const exactly = scope => String(scope ?? '').split(/\s+/).filter(Boolean).join(' ') === requireScope;
+  const exactly = scope => (allowIdentityScopes ? scopeWithin(scope, requireScope) : String(scope ?? '').split(/\s+/).filter(Boolean).join(' ') === requireScope);
   return async () => {
     if (cached && cached.expiresAt - 60_000 > Date.now()) return cached.token;
     const client = grant ? { clientId: grant.clientId, clientSecret: grant.clientSecret } : await readClient(clientFile);

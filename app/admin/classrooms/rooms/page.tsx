@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "../../admin-context";
+import { DriveCard } from "./drive-card";
 import {
   bulkRange, exportInParts, generationsOf, labelsOfRange, linksCsv, linkStates, mergeMade, partOutcome, roomsToShow, rowsToExport, summaryOf,
   type MadeLink, type PartAnswer, type RoomLinkState,
@@ -497,6 +498,7 @@ export default function FixedRoomsPage() {
     <section className="admin-panel" data-fixed-rooms>
       <h1>固定教室</h1>
       <p><a className="admin-button secondary" href="/admin/classrooms" data-overview-link>← 線上教室</a></p>
+      <DriveCard />
       <p role="note">每間教室一個固定連結，每間最多 10 人。打開連結的人輸入英文名字：「直接進入」的教室按下就進教室；「老師讓他進入」的教室會在這裡等待，由您讓他進入。名字是自己填的，不是身分：請先用畫面、聲音或詢問認出本人。讓他進入後，Zoom 和教室裡會顯示這個名字；同名的人會自動加上「B」。</p>
       <form onSubmit={(event) => { event.preventDefault(); void act("create", { label, entry: entryAsked }).then((done) => { if (done) setLabel(""); }); }} aria-label="建立固定教室">
         <label className="admin-field" data-room-direct-choice><span><input type="checkbox" checked={direct} onChange={(event) => setDirect(event.target.checked)} /> 直接進入（填名字就進教室，不用等您讓他進入；這裡建立的教室都套用）</span></label>

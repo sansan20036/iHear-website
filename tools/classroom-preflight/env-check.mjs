@@ -6,6 +6,7 @@
 //   node tools/classroom-preflight/env-check.mjs --profile pilot  --values <pilot.env> [--zoom-env <zoom.env>]
 //   node tools/classroom-preflight/env-check.mjs --profile lessons --metadata <vercel-env.json>
 //   node tools/classroom-preflight/env-check.mjs --profile lessons --values <lessons.env> [--zoom-env <zoom.env>]
+//   node tools/classroom-preflight/env-check.mjs --profile rooms-recording --metadata <vercel-env.json>
 //
 // --metadata: Vercel's env listing without values (GET /v10/projects/<id>/env?decrypt=false, or a
 //   filtered copy of it): only key, type and target are read.
@@ -20,6 +21,8 @@
 //            classroom open with Zoom, and none of the settings that record or file may be there
 //            (consent versions, Drive). Without them production records no consent
 //            (lib/classroom-consent-gate.ts), so no lesson is recorded and nothing is filed.
+//   rooms-recording - the fixed rooms recording with a notice into the owner's own Drive
+//            (2026-11-29, ROOMS_RECORDING_REQUIRED below).
 // Exit 0 only when nothing is wrong.
 import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -61,10 +64,35 @@ export const FIXED_ROOM_SWITCHES = {
   CLASSROOM_FIXED_ROOMS: { exact: 'on' }, CLASSROOM_ROOM_BOARD: { exact: 'on' },
   CLASSROOM_ROOM_CHAT: { exact: 'on' }, CLASSROOM_ROOM_SHARE_TURN: { exact: 'on' },
 };
+// The fixed rooms recording with a notice into the owner's own Google Drive (the user's choice of
+// 2026-11-29, 「老師本人授權」): the lessons profile with the fixed rooms on, their recording switch,
+// and the site's own Drive grant (CLASSROOM_DRIVE_GRANT=site: an owner connects Drive on the fixed
+// rooms page and the site keeps the token sealed in its store, so no Google value is in the
+// environment). The one-to-one pilot's consent versions, its grant and its folder, and the fixed
+// rooms' consent mode (Gate B, CLASSROOM_FIXED_ROOM_CONSENT) must not be there. Choosing this
+// profile is not an approval: turning recording on in production still needs its own GO.
+export const ROOMS_RECORDING_REQUIRED = {
+  ...LESSONS_REQUIRED,
+  CLASSROOM_FIXED_ROOMS: { exact: 'on' },
+  CLASSROOM_FIXED_ROOM_RECORDING: { exact: 'on' },
+  CLASSROOM_DRIVE: { exact: 'google' },
+  CLASSROOM_DRIVE_GRANT: { exact: 'site' },
+};
+const { CLASSROOM_FIXED_ROOMS: _rooms, ...ROOM_TOOL_SWITCHES } = FIXED_ROOM_SWITCHES;
+void _rooms;
 const PROFILES = {
   pilot: { required: PILOT_REQUIRED, recommended: PILOT_RECOMMENDED, optional: { ...PILOT_OPTIONAL, ...FIXED_ROOM_SWITCHES }, absent: [] },
   lessons: { required: LESSONS_REQUIRED, recommended: PILOT_RECOMMENDED, optional: { CRON_SECRET: PILOT_OPTIONAL.CRON_SECRET, ...FIXED_ROOM_SWITCHES }, absent: RECORDING_SETTINGS },
+  'rooms-recording': {
+    required: ROOMS_RECORDING_REQUIRED, recommended: PILOT_RECOMMENDED,
+    optional: { ...PILOT_OPTIONAL, ...ROOM_TOOL_SWITCHES },
+    absent: [...RECORDING_SETTINGS.filter(name => !(name in ROOMS_RECORDING_REQUIRED) && !(name in PILOT_OPTIONAL)), 'CLASSROOM_FIXED_ROOM_CONSENT'],
+    // Leaves FORBIDDEN for this profile only.
+    allows: ['CLASSROOM_FIXED_ROOM_RECORDING'],
+  },
 };
+export const PROFILE_NAMES = ['closed', ...Object.keys(PROFILES)];
+const forbiddenFor = profile => FORBIDDEN.filter(name => !(PROFILES[profile]?.allows ?? []).includes(name));
 // Never in production: they delete vendor copies, open block recording, or exist for local and
 // synthetic tests only (each is refused or meaningless there, and some would change behaviour).
 // Classroom 3.0 round 4 (2026-11-21): also the switches of what is not approved yet: fixed rooms'
@@ -105,7 +133,7 @@ export function checkMetadata(metadata, profile) {
   const production = entries.filter(e => e.target.includes('production'));
   const byName = new Map(production.map(e => [e.key, e]));
   for (const e of entries) if (CLASSROOM_NAME.test(e.key) && e.target.some(t => t !== 'production')) add('error', e.key, 'NOT_PRODUCTION_ONLY');
-  for (const name of FORBIDDEN) if (byName.has(name)) add('error', name, 'FORBIDDEN_IN_PRODUCTION');
+  for (const name of forbiddenFor(profile)) if (byName.has(name)) add('error', name, 'FORBIDDEN_IN_PRODUCTION');
   if (profile === 'closed') {
     if (!byName.has('ZOOM_VIDEO_SDK_WEBHOOK_SECRET')) add('error', 'ZOOM_VIDEO_SDK_WEBHOOK_SECRET', 'MISSING');
     for (const e of production) if (CLASSROOM_NAME.test(e.key) && e.key !== 'ZOOM_VIDEO_SDK_WEBHOOK_SECRET' && !FORBIDDEN.includes(e.key)) add('error', e.key, 'OPENS_OR_CONFIGURES_THE_CLASSROOM');
@@ -121,19 +149,20 @@ export function checkMetadata(metadata, profile) {
     const known = new Set([...Object.keys(required), ...Object.keys(recommended), ...Object.keys(optional), ...absent, ...FORBIDDEN]);
     for (const e of production) if (CLASSROOM_NAME.test(e.key) && !known.has(e.key)) add('error', e.key, 'UNKNOWN_CLASSROOM_SETTING');
     if (byName.has('CRON_SECRET') && byName.get('CRON_SECRET').type !== 'sensitive') add('error', 'CRON_SECRET', 'SECRET_NOT_SENSITIVE');
-  } else throw new Error('Profile is closed, pilot or lessons');
+  } else throw new Error(`Profile is ${PROFILE_NAMES.join(', ')}`);
   return findings;
 }
 
-/** The owner's values file against the pilot (default) or lessons profile. Never returns a value. */
+/** The owner's values file against a profile other than closed (pilot by default). Never returns a value. */
 export function checkValues(values, { zoomEnv = null, profile = 'pilot' } = {}) {
-  if (!PROFILES[profile]) throw new Error('A values file is checked against the pilot or lessons profile');
+  if (!PROFILES[profile]) throw new Error(`A values file is checked against ${Object.keys(PROFILES).join(', ')}`);
   const { required, recommended, optional, absent } = PROFILES[profile];
+  const forbidden = forbiddenFor(profile);
   const findings = [];
   const add = (level, name, code) => findings.push({ level, name, code });
   const rules = { ...required, ...recommended, ...optional };
   for (const name of Object.keys(values)) {
-    if (FORBIDDEN.includes(name)) add('error', name, 'FORBIDDEN_IN_PRODUCTION');
+    if (forbidden.includes(name)) add('error', name, 'FORBIDDEN_IN_PRODUCTION');
     else if (absent.includes(name)) add('error', name, 'RECORDS_OR_FILES');
     else if (!(name in rules)) add('error', name, `NOT_A_${profile.toUpperCase()}_SETTING`);
   }
@@ -163,12 +192,12 @@ export function summary(findings) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2), { profile: 'value', metadata: 'value', values: 'value', 'zoom-env': 'value' });
-  if (!['closed', 'pilot', 'lessons'].includes(args.profile)) throw new Error('Give --profile closed|pilot|lessons');
+  if (!PROFILE_NAMES.includes(args.profile)) throw new Error(`Give --profile ${PROFILE_NAMES.join('|')}`);
   if (!args.metadata && !args.values) throw new Error('Give --metadata <file> and/or --values <file>');
   const findings = [];
   if (args.metadata) findings.push(...checkMetadata(JSON.parse(readFileSync(args.metadata, 'utf8').replace(/^﻿/, '')), args.profile));
   if (args.values) {
-    if (!PROFILES[args.profile]) throw new Error('--values is checked against the pilot or lessons profile');
+    if (!PROFILES[args.profile]) throw new Error(`--values is checked against ${Object.keys(PROFILES).join(', ')}`);
     const zoomEnv = args['zoom-env'] ? readSettingsFile(args['zoom-env']) : null;
     findings.push(...checkValues(readSettingsFile(args.values), { zoomEnv, profile: args.profile }));
   }

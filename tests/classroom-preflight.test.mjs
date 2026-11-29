@@ -127,7 +127,36 @@ describe('env-check', () => {
     expect(codes(checkMetadata([...closedListing, ...roomSwitches], 'closed'))).toEqual(Object.keys(FIXED_ROOM_SWITCHES).map(key => `error:${key}:OPENS_OR_CONFIGURES_THE_CLASSROOM`));
     // The pilot profile is unchanged by it.
     expect(checkMetadata(pilotListing, 'pilot')).toEqual([]);
-    expect(() => checkMetadata(lessonsListing, 'open')).toThrow(/closed, pilot or lessons/);
+    expect(() => checkMetadata(lessonsListing, 'open')).toThrow(/closed, pilot, lessons, rooms-recording/);
+  });
+
+  // 2026-11-29 (the user's 「老師本人授權」): the fixed rooms recording with a notice into the owner's
+  // own Drive. The site keeps the grant (CLASSROOM_DRIVE_GRANT=site), so no Google value is set.
+  const roomsRecordingValues = {
+    ...lessonsValues, CLASSROOM_FIXED_ROOMS: 'on', CLASSROOM_ROOM_BOARD: 'on', CLASSROOM_ROOM_CHAT: 'on', CLASSROOM_ROOM_SHARE_TURN: 'on',
+    CLASSROOM_FIXED_ROOM_RECORDING: 'on', CLASSROOM_DRIVE: 'google', CLASSROOM_DRIVE_GRANT: 'site',
+  };
+  const roomsRecordingListing = [...lessonsListing, ...['CLASSROOM_FIXED_ROOMS', 'CLASSROOM_ROOM_BOARD', 'CLASSROOM_ROOM_CHAT', 'CLASSROOM_ROOM_SHARE_TURN', 'CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_DRIVE', 'CLASSROOM_DRIVE_GRANT'].map(key => ({ key, type: 'encrypted', target: ['production'] }))];
+  test('the rooms-recording profile: fixed rooms record into the site\'s own grant; consents, the pilot\'s grant and folder and Gate B consent are refused; the other profiles still refuse recording', () => {
+    expect(checkMetadata(roomsRecordingListing, 'rooms-recording')).toEqual([]);
+    expect(checkValues(roomsRecordingValues, { profile: 'rooms-recording' })).toEqual([]);
+    for (const name of ['CLASSROOM_FIXED_ROOMS', 'CLASSROOM_FIXED_ROOM_RECORDING', 'CLASSROOM_DRIVE', 'CLASSROOM_DRIVE_GRANT']) {
+      expect(codes(checkMetadata(roomsRecordingListing.filter(e => e.key !== name), 'rooms-recording')), name).toEqual([`error:${name}:MISSING`]);
+    }
+    expect(codes(checkValues({ ...roomsRecordingValues, CLASSROOM_DRIVE_GRANT: 'production' }, { profile: 'rooms-recording' }))).toEqual(['error:CLASSROOM_DRIVE_GRANT:WRONG_VALUE']);
+    expect(codes(checkValues({ ...roomsRecordingValues, CLASSROOM_FIXED_ROOM_RECORDING: 'yes' }, { profile: 'rooms-recording' }))).toEqual(['error:CLASSROOM_FIXED_ROOM_RECORDING:WRONG_VALUE']);
+    for (const name of ['CLASSROOM_PILOT_CONSENT', 'CLASSROOM_CONSENT_VERSION', 'CLASSROOM_STAFF_NOTICE_VERSION', 'CLASSROOM_GOOGLE_CLIENT_ID', 'CLASSROOM_GOOGLE_CLIENT_SECRET', 'CLASSROOM_GOOGLE_REFRESH_TOKEN', 'CLASSROOM_DRIVE_PARENT_FOLDER_ID', 'CLASSROOM_FIXED_ROOM_CONSENT']) {
+      expect(codes(checkMetadata([...roomsRecordingListing, { key: name, type: 'sensitive', target: ['production'] }], 'rooms-recording')), name).toEqual([`error:${name}:RECORDS_OR_FILES`]);
+    }
+    for (const name of ['CLASSROOM_TRIAL_CONSENT', 'CLASSROOM_MULTI_RECORDING', 'CLASSROOM_VENDOR_DELETION', 'CLASSROOM_RECORDING_RETENTION_DAYS', 'CLASSROOM_PERMANENT_ENTRY', 'CLASSROOM_GOOGLE_API_BASE', 'CLASSROOM_DRIVE_ROOT_NAME']) {
+      expect(codes(checkMetadata([...roomsRecordingListing, { key: name, type: 'sensitive', target: ['production'] }], 'rooms-recording')), name).toEqual([`error:${name}:FORBIDDEN_IN_PRODUCTION`]);
+    }
+    expect(checkMetadata([...roomsRecordingListing, { key: 'CLASSROOM_DRIVE_ALLOWED_DOMAINS', type: 'encrypted', target: ['production'] }], 'rooms-recording')).toEqual([]);
+    expect(codes(checkMetadata(roomsRecordingListing.map(e => (e.key === 'CLASSROOM_DRIVE_GRANT' ? { ...e, target: ['preview', 'production'] } : e)), 'rooms-recording'))).toEqual(['error:CLASSROOM_DRIVE_GRANT:NOT_PRODUCTION_ONLY']);
+    // The lessons and pilot profiles still refuse the recording switch, and the closed one everything.
+    expect(codes(checkMetadata(roomsRecordingListing, 'lessons'))).toContain('error:CLASSROOM_FIXED_ROOM_RECORDING:FORBIDDEN_IN_PRODUCTION');
+    expect(codes(checkMetadata([...pilotListing, { key: 'CLASSROOM_FIXED_ROOM_RECORDING', type: 'encrypted', target: ['production'] }], 'pilot'))).toEqual(['error:CLASSROOM_FIXED_ROOM_RECORDING:FORBIDDEN_IN_PRODUCTION']);
+    expect(codes(checkMetadata(roomsRecordingListing, 'closed'))).toContain('error:CLASSROOM_FIXED_ROOM_RECORDING:FORBIDDEN_IN_PRODUCTION');
   });
 
   test('a lessons values file: complete passes; a consent or Drive value in it fails', () => {
@@ -145,7 +174,7 @@ describe('env-check', () => {
     expect(codes(checkValues({ ...lessonsValues, ...rooms, CLASSROOM_FIXED_ROOM_RECORDING: 'on' }, { profile: 'lessons' }))).toEqual(['error:CLASSROOM_FIXED_ROOM_RECORDING:FORBIDDEN_IN_PRODUCTION']);
     expect(codes(checkValues(goodValues, { profile: 'lessons' })).filter(c => c.endsWith(':RECORDS_OR_FILES'))).toHaveLength(9);
     expect(checkValues(goodValues)).toEqual([]);
-    expect(() => checkValues(lessonsValues, { profile: 'closed' })).toThrow(/pilot or lessons/);
+    expect(() => checkValues(lessonsValues, { profile: 'closed' })).toThrow(/pilot, lessons, rooms-recording/);
   });
 
   test('no finding ever carries a value', () => {
