@@ -41,6 +41,11 @@ const OWN_PROTECTION = {
   // Same origin; rate limit; the personal key checked as for entering, then the server's own fact that
   // this person came in with the room's tutor link; only where the room records with a notice.
   'classroom/[lessonId]/recording/route.ts POST': [/isSameOrigin\(/, 'fixed room recording (off by default): same origin, rate limit, personal key, room host only'],
+  // 2026-11-29 (the user: try Sentry for errors): the site's own relay for a page's error reports.
+  // 404 without NEXT_PUBLIC_SENTRY_DSN; same origin; rate limit per address; at most 200 KB; it stores
+  // nothing and forwards only error events, rebuilt from the list of what may leave
+  // (lib/error-report/scrub.mjs), to the one Sentry project the site's own DSN names.
+  'error-report/route.ts POST': [/isSameOrigin\(/, 'error reports relay (off by default): same origin, rate limit, forwards only rebuilt error events to the site\'s own Sentry project'],
 };
 // Reads that anyone may make (published content, health, bootstraps), or that check their own caller.
 const PUBLIC_READS = new Set([

@@ -43,6 +43,35 @@ Do not log request cookies, authorization headers, OAuth state, database URLs, o
 administrator email addresses. Availability alerts are handled by the external health
 monitor rather than a paid application-error service.
 
+### Error reports (optional, off by default)
+
+Vercel Runtime Logs are kept for a short time only, and they never show an error that
+happened in a student's browser. Since 2026-11-29 the site can also send error reports
+to one Sentry project (Sentry's free plan is enough). Nothing is sent unless
+`NEXT_PUBLIC_SENTRY_DSN` is set for the build; removing it and redeploying turns it off.
+
+- **From classroom pages only** (`/classroom/...`): errors nobody caught, and errors
+  the page's own code hands over. The Sentry browser package loads in its own chunk on
+  those addresses; no other page carries it. It wraps neither `fetch`, timers, clicks
+  nor the console.
+- **From the server:** an error met while answering a request and caught by nobody
+  (`instrumentation.ts`), five a minute at most from one running copy. There is no
+  Sentry server package.
+- **Pages never talk to Sentry.** A page sends its report to the site's own relay,
+  `/api/error-report` (same origin, rate limited, 200 KB at most), so the
+  Content-Security-Policy's `connect-src 'self'` is unchanged and Sentry never sees a
+  student's address.
+- **What may leave** is a list of what is kept (`lib/error-report/scrub.mjs`, applied on
+  the page and again in the relay): the error's type and words, where in the code it
+  happened, the browser's User-Agent, and addresses reduced to their shape
+  (`/classroom/:id`). Never: what stands behind `?` or `#` (keys, tickets), cookies,
+  other headers, request bodies, a user, an IP address, clicks, console lines. Long runs
+  of letters and digits inside an error's words are replaced. A typed name quoted inside
+  an error's own words would pass: do not put names into error messages.
+- In the Sentry project's settings, keep **Prevent Storing of IP Addresses** on and
+  leave Session Replay, tracing and user feedback unused.
+- Tests: `npm run test:error-report`.
+
 ## 3. GitHub backup secrets
 
 Add the following repository Actions secrets under **Settings > Secrets and

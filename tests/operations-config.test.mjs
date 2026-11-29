@@ -115,12 +115,18 @@ describe("production operations configuration", () => {
     expect(route).not.toContain("POSTGRES_URL");
   });
 
-  it("uses Vercel logs without requiring a paid error-monitoring SDK", async () => {
+  // 2026-11-29 (the user: try Sentry for errors, the free plan, their own account): error reports
+  // are optional and light. Vercel logs stay the first place to look. No Sentry package for
+  // Next.js or for the server (either would grow every function): the browser package alone, on
+  // classroom pages alone. Off without NEXT_PUBLIC_SENTRY_DSN.
+  it("keeps Vercel logs first and error reports optional, without a Sentry server package", async () => {
     const packageJson = await read("package.json");
     const runbook = await read("docs/operations.md");
     expect(packageJson).not.toContain("@sentry/nextjs");
+    expect(packageJson).not.toContain("@sentry/node");
     expect(runbook).toContain("Vercel Runtime Logs");
-    expect(runbook).not.toContain("SENTRY_DSN");
+    expect(runbook).toContain("NEXT_PUBLIC_SENTRY_DSN");
+    expect(runbook).toContain("/api/error-report");
   });
 
   it("uploads only encrypted daily and weekly backup payloads", async () => {
