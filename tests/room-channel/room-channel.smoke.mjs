@@ -470,6 +470,45 @@ try {
     await stopShare(Ann, here);
   });
 
+  await check('D9', '同一個人開第二個分頁（發現 C）：教室頁面只讓一個分頁上課，第二個分頁進不了教室、也不影響第一個分頁的分享；按「在這個分頁繼續」後第一個分頁自己離開、分享權馬上空出來，第二個分頁可以分享，而且分享權不會自己掉', async () => {
+    await startShare(Ann);
+    const second = watch(await Ann.page.context().newPage(), 'Ann (second tab)');
+    await second.goto(link);
+    await expect(second).toHaveURL(new RegExp(`${origin}/classroom/L-[0-9a-f]{32}$`));
+    // The page's own rule (not the room channel's): one tab of a browser at a time. It says so when
+    // the person asks to come in.
+    await second.getByRole('button', { name: '進入教室', exact: true }).click();
+    await expect(second.getByText('這堂課已在本瀏覽器的另一個分頁開啟')).toBeVisible();
+    await expect(mount(second)).toHaveCount(0);
+    await second.waitForTimeout(3_000);
+    await expect(turn(Ann.page)).toHaveAttribute('data-sharing', 'true');
+    await expect(turn(Kyle.page)).toHaveAttribute('data-holder', ids.Ann);
+    // The person chooses the second tab. The first leaves by itself and gives its turn back as it goes.
+    const at = Date.now();
+    await second.getByRole('button', { name: '在這個分頁繼續' }).click();
+    await expect(turn(Kyle.page)).toHaveAttribute('data-holder', '', { timeout: 9_000 });
+    report.timings.otherTabFreesTurnMs = Date.now() - at;
+    report.notes.firstTabAfterTheSecondTookOver = await wordsOn(Ann.page);
+    const door = second.getByRole('button', { name: '進入教室', exact: true });
+    await expect(async () => {
+      if ((await second.locator(PAGE.connected).count()) === 0 && (await door.count()) > 0 && await door.isEnabled({ timeout: 1000 })) await door.click({ timeout: 2000 });
+      await expect(second.locator(PAGE.connected)).toHaveText('已連線', { timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    expect(await mount(second).getAttribute('data-you')).toBe(ids.Ann);          // the same browser is the same person
+    // The second tab shares, and keeps the turn itself past the lease (15 s).
+    await shareButton(second).click();
+    await expect(turn(second)).toHaveAttribute('data-sharing', 'true');
+    await second.waitForTimeout(17_000);
+    await expect(turn(second)).toHaveAttribute('data-sharing', 'true');
+    await expect(turn(Kyle.page)).toHaveAttribute('data-holder', ids.Ann);
+    await shareButton(second).click();
+    await expect(turn(Kyle.page)).toHaveAttribute('data-holder', '');
+    // Back to one tab, the first, for the checks that follow.
+    await second.close();
+    await comeBack(Ann.page, link);
+    expect(await mount(Ann.page).getAttribute('data-you')).toBe(ids.Ann);
+  });
+
   await check('D5', '一間教室只有一套白板：頁面上只有教室自己的白板，沒有 Zoom 白板的按鈕', async () => {
     for (const person of here) {
       await showBoard(person.page);
