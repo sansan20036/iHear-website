@@ -125,6 +125,11 @@ try {
     await room.page.evaluate(() => { void Promise.reject(new Error('check: nobody answered')); });
     await until('the unanswered promise', () => eventsReceived().length === before + 2);
     equal(eventsReceived().at(-1).exception.values.at(-1).value, 'check: nobody answered', 'the promise\'s words');
+    // An error thrown while React draws the page, with no error boundary of the app's own: Next.js
+    // hands it to the browser's reportError() (see lib/error-report/client.ts). The same call here.
+    await room.page.evaluate(() => { window.reportError(new Error('check: while drawing')); });
+    await until('the error handed to reportError()', () => eventsReceived().length === before + 3);
+    equal(eventsReceived().at(-1).exception.values.at(-1).value, 'check: while drawing', 'the drawing error\'s words');
   });
 
   await check('EB-5', `one page sends ${PAGE_REPORT_LIMIT} reports at most`, async () => {
@@ -136,8 +141,12 @@ try {
     report.notes.sentByOnePage = fromThisPage;
   });
 
-  await check('EB-6', 'the pages talked to this site alone', async () => {
-    equal(report.externalRequests, [], 'requests to other sites');
+  await check('EB-6', 'no page asked anything of Sentry: the reports went through this site alone', async () => {
+    // (A page's own outside pictures, such as the home page's video thumbnail, are not this check's
+    // matter; they are listed in the report. The helper lets no outside request through anyway.)
+    const hosts = [...new Set(report.externalRequests.map(url => new URL(url).hostname))];
+    report.notes.otherSitesAskedFor = hosts;
+    equal(hosts.filter(host => /sentry/i.test(host)), [], 'requests to Sentry from a page');
   });
 
   await check('EB-7', 'the relay refuses what is not this site\'s own error report', async () => {

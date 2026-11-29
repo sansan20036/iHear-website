@@ -16,6 +16,12 @@ import { scrubBreadcrumb, scrubEvent } from "./scrub.mjs";
 // the console: a report must never change how the lesson runs, and those can carry a name or a
 // chat line. Every report is rebuilt from the list of what may leave (scrub.mjs) and goes to this
 // site's own relay (app/api/error-report), which rebuilds it once more.
+//
+// An error thrown while React draws the page arrives too, as long as the app has no error boundary
+// of its own (it has none): Next.js then hands the error to the browser's own reportError(), which
+// is an uncaught error like any other (next/dist/client/react-client-callbacks, read on 16.4.1,
+// 2026-11-29). An app/**/error.tsx added later catches such errors itself and must hand them over
+// with reportError() of lib/error-report/report.ts.
 
 type Note = Record<string, string | number | boolean>;
 declare global {
