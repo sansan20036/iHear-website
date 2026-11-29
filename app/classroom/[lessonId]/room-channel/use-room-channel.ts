@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { noteStep, reportError } from "../../../../lib/error-report/report";
 // @ts-ignore - the room channel's own code, plain JavaScript tested with node --test.
 import { createRoomClient, toBoard } from "../../../../lib/room-channel/client.mjs";
 // @ts-ignore - as above.
@@ -124,6 +125,7 @@ export function useRoomChannel({ lessonId, ticket, media = null, enabled = true,
       showShareOf: (userKey) => mediaNow.current.showShareOf(userKey),
     };
     const control: { current: ShareControl | null } = { current: null };
+    let serverFailureSaid = false;
     const made = makeClient({
       post, key: ticket, lessonStatusEveryMs,
       changed: (what) => {
@@ -131,7 +133,18 @@ export function useRoomChannel({ lessonId, ticket, media = null, enabled = true,
         if (what.lessonStatus) setLessonStatus(made.lessonStatus());
         setView(made.view());
         const refused = what.refused?.at(-1);
-        if (refused) setNotice({ part: refused.part, code: refused.error, at: Date.now() });
+        if (refused) {
+          setNotice({ part: refused.part, code: refused.error, at: Date.now() });
+          // For error reports, where they are on (codes only): the step, and once for this room the
+          // server itself failing to answer the channel.
+          noteStep("room channel refused", { part: refused.part, code: refused.error });
+          if (!serverFailureSaid && refused.part === "request" && /^HTTP 5\d\d$/.test(refused.error)) {
+            serverFailureSaid = true;
+            reportError(new Error(`Room channel request failed: ${refused.error}`), "room-channel");
+          }
+        }
+        if (what.stopped) noteStep("room channel stopped", { code: what.stopped });
+        if (what.turn === "lost") noteStep("share turn lost");
         control.current?.changed(what);
       },
       // Round 18n: something of ours was taken in (a line, a message, the board opened or closed,
@@ -144,7 +157,7 @@ export function useRoomChannel({ lessonId, ticket, media = null, enabled = true,
     const heard = () => { if (alive) made.askNow(); };
     let offNews = newsFrom.onNews?.(heard) ?? (() => undefined);
     const newsAgain = window.setInterval(() => { if (mediaNow.current !== newsFrom) { offNews(); newsFrom = mediaNow.current; offNews = newsFrom.onNews?.(heard) ?? (() => undefined); } }, 2000);
-    control.current = makeShare({ client: made, media: adapter, notify: (what) => { if (!alive) return; setSharing(what.sharing); if (what.notice) setNotice({ part: "turn", code: what.notice, at: Date.now() }); } });
+    control.current = makeShare({ client: made, media: adapter, notify: (what) => { if (!alive) return; setSharing(what.sharing); if (what.notice) { setNotice({ part: "turn", code: what.notice, at: Date.now() }); noteStep("share notice", { code: what.notice }); } } });
     client.current = made;
     share.current = control.current;
     made.start();

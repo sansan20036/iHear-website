@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { isSameOrigin } from "../../../lib/admin-auth";
 // @ts-ignore - plain JavaScript tested with node --test.
-import { ENVELOPE_MAX_BYTES, RELAY_LIMIT_PER_MINUTE, errorReportDsn, relayEnvelope, reportPlace } from "../../../lib/error-report/envelope.mjs";
+import { ENVELOPE_MAX_BYTES, RELAY_LIMIT_PER_MINUTE, errorReportDsn, forwardAddress, relayEnvelope, reportPlace } from "../../../lib/error-report/envelope.mjs";
 import { clientIp, enforceRateLimit } from "../../../lib/rate-limit";
 import { NO_STORE_HEADERS } from "../../../lib/response-headers";
 
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   // Nothing in it was an error report (a session count, a client report): taken and dropped.
   if (!relay.body) return NextResponse.json({}, { headers: NO_STORE_HEADERS });
   try {
-    const answer = await fetch(dsn.envelopeUrl, {
+    const answer = await fetch(forwardAddress(dsn), {
       method: "POST",
       headers: { "Content-Type": "application/x-sentry-envelope" },
       body: relay.body,

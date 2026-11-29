@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { buildEnvelope, ENVELOPE_MAX_BYTES, errorReportDsn, parseDsn, parseEnvelope, relayEnvelope, reportPlace, serverEvent, stackFrames } from "../../lib/error-report/envelope.mjs";
+import { buildEnvelope, ENVELOPE_MAX_BYTES, errorReportDsn, forwardAddress, parseDsn, parseEnvelope, relayEnvelope, reportPlace, serverEvent, stackFrames } from "../../lib/error-report/envelope.mjs";
 import { forgetServerReports, reportServerError, SERVER_REPORTS_PER_MINUTE } from "../../lib/error-report/server.mjs";
 
 const KEY = "Zq3vX9a_BcD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4y";
@@ -233,4 +233,28 @@ test("ER-E16 a report that cannot be sent never throws", async () => {
   assert.equal(await reportServerError(failure, { env, fetchImpl: async () => { throw new Error("network down"); } }), "FAILED");
   assert.equal(await reportServerError(failure, { env, fetchImpl: async () => ({ ok: false, status: 429 }) }), "REFUSED");
   assert.equal(await reportServerError({ error: undefined, request: undefined, context: undefined }, { env, fetchImpl: async () => ({ ok: true }) }), "SENT");
+});
+
+test("ER-E17 reports go to the DSN's own address; a stand-in only on this machine and never on Vercel", () => {
+  const standIn = "http://127.0.0.1:3399/stand-in/envelope";
+  assert.equal(forwardAddress(DSN, {}), DSN.envelopeUrl);
+  assert.equal(forwardAddress(DSN, { ERROR_REPORT_STAND_IN: standIn }), standIn);
+  assert.equal(forwardAddress(DSN, { ERROR_REPORT_STAND_IN: standIn, VERCEL_ENV: "" }), standIn);
+  // On Vercel (any of its sites) the setting is not read at all.
+  assert.equal(forwardAddress(DSN, { ERROR_REPORT_STAND_IN: standIn, VERCEL: "1" }), DSN.envelopeUrl);
+  for (const where of ["production", "preview", "development"]) assert.equal(forwardAddress(DSN, { ERROR_REPORT_STAND_IN: standIn, VERCEL_ENV: where }), DSN.envelopeUrl, where);
+  // Nothing but this machine, by its number.
+  for (const other of [
+    "https://127.0.0.1:3399/x", "http://localhost:3399/x", "http://127.0.0.1/x", "http://127.0.0.1.example.com:3399/x",
+    "http://example.com:3399/x", "http://127.0.0.1:3399/x?to=https://example.com", "http://127.0.0.1:3399@example.com/x", "", 42, null,
+  ]) assert.equal(forwardAddress(DSN, { ERROR_REPORT_STAND_IN: other }), DSN.envelopeUrl, String(other));
+});
+
+test("ER-E18 the server's own report follows the same rule", async () => {
+  const standIn = "http://127.0.0.1:3399/stand-in/envelope";
+  const here = sentry(), onVercel = sentry();
+  assert.equal(await reportServerError(failure, { env: { NEXT_PUBLIC_SENTRY_DSN: DSN_TEXT, ERROR_REPORT_STAND_IN: standIn }, fetchImpl: here.fetchImpl }), "SENT");
+  assert.equal(here.calls[0].url, standIn);
+  assert.equal(await reportServerError(failure, { env: { NEXT_PUBLIC_SENTRY_DSN: DSN_TEXT, ERROR_REPORT_STAND_IN: standIn, VERCEL_ENV: "production" }, fetchImpl: onVercel.fetchImpl }), "SENT");
+  assert.equal(onVercel.calls[0].url, DSN.envelopeUrl);
 });
