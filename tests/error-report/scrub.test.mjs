@@ -166,3 +166,21 @@ test("ER-S16 what is not a report is not one", () => {
   assert.equal(scrubEvent([]), null);
   assert.deepEqual(scrubEvent({}), { platform: "javascript", level: "error" });
 });
+
+test("ER-S17 a JSON reader's quote of the data it could not read is replaced, its one-character token stays", () => {
+  // Chrome, Edge and Node: the whole text when it is short, some ten characters each side when not.
+  assert.equal(scrubText(`Unexpected token 'K', "${NAME}" is not valid JSON`), "Unexpected token 'K', [data] is not valid JSON");
+  assert.equal(scrubText(`Unexpected token 'x', ...", I am ${NAME}","at":1x"... is not valid JSON`), "Unexpected token 'x', [data] is not valid JSON");
+  assert.equal(scrubText(`Could not read the saved name: Unexpected token ',', "${NAME}, hello" is not valid JSON`), "Could not read the saved name: Unexpected token ',', [data] is not valid JSON");
+  assert.equal(scrubText(`Unexpected token '<', "<!DOCTYPE "... is not valid JSON`), "Unexpected token '<', [data] is not valid JSON");
+  // Words of the data that repeat the reader's own do not end the replacing early.
+  assert.equal(scrubText(`Unexpected token 'x', "x is not valid JSON says ${NAME}" is not valid JSON`), "Unexpected token 'x', [data] is not valid JSON");
+  // Safari names the word it met.
+  assert.equal(scrubText('JSON Parse error: Unexpected identifier "Kyle"'), "JSON Parse error: Unexpected identifier [data]");
+  // What quotes no data stays as it is.
+  for (const words of ['"undefined" is not valid JSON', "Unexpected end of JSON input", "Unterminated string in JSON at position 12 (line 1 column 13)",
+    "JSON Parse error: Unrecognized token '<'", "JSON.parse: unexpected character at line 1 column 1 of the JSON data"]) assert.equal(scrubText(words), words);
+  // And inside a whole report.
+  const event = scrubEvent({ exception: { values: [{ type: "SyntaxError", value: `Unexpected token 'K', "${NAME}" is not valid JSON` }] } });
+  assert.ok(!JSON.stringify(event).includes("Kyle"));
+});

@@ -14,10 +14,18 @@ export const dynamic = "force-dynamic";
 // through only error events for this site's own Sentry project, each rebuilt from the list of
 // what may leave (lib/error-report/scrub.mjs); it sends no cookie and no header of the person's.
 // 404 without NEXT_PUBLIC_SENTRY_DSN. Same origin only; limited per address.
+//
+// A page's report always names this site as where it comes from: a browser sends Origin with
+// every POST. A sender that names nothing is no page, and is refused (2026-11-30, from the
+// review). This keeps out what does not even try; it is no lock, since a program can write any
+// Origin it likes, as it can send straight to Sentry with the DSN every classroom page carries.
+// What holds such a sender is the limit per address here, and Sentry's own limits.
 export async function POST(request: Request) {
   const dsn = errorReportDsn();
   if (!dsn) return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE_HEADERS });
-  if (!isSameOrigin(request)) return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403, headers: NO_STORE_HEADERS });
+  if (!request.headers.get("origin") || !isSameOrigin(request)) {
+    return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403, headers: NO_STORE_HEADERS });
+  }
   if (Number(request.headers.get("content-length") || 0) > ENVELOPE_MAX_BYTES) {
     return NextResponse.json({ error: "Too large" }, { status: 413, headers: NO_STORE_HEADERS });
   }

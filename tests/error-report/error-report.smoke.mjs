@@ -11,7 +11,7 @@
 import { createServer } from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
+import { chromium, firefox, webkit } from '@playwright/test';
 import { localContext, startAcademyServer } from '../helpers/academy-smoke.mjs';
 import { PAGE_REPORT_LIMIT, RELAY_LIMIT_PER_MINUTE, ENVELOPE_MAX_BYTES, parseEnvelope } from '../../lib/error-report/envelope.mjs';
 
@@ -71,7 +71,9 @@ async function open(context, address) {
   return { page, scripts, relayed };
 }
 const hasHook = page => page.evaluate(() => typeof window.__ihearReport === 'function');
-const post = (body, headers = {}) => fetch(`${origin}/api/error-report`, { method: 'POST', headers: { 'content-type': 'text/plain;charset=UTF-8', ...headers }, body });
+// A request as a page of this site sends it: a browser names the page's site (Origin) with every
+// POST. `from: null` leaves it out, as a program that is no browser does.
+const post = (body, { from = origin, ...headers } = {}) => fetch(`${origin}/api/error-report`, { method: 'POST', headers: { 'content-type': 'text/plain;charset=UTF-8', ...(from ? { origin: from } : {}), ...headers }, body });
 const envelopeOf = (dsn, event) => `${JSON.stringify({ dsn })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify(event)}\n`;
 
 try {
@@ -149,10 +151,32 @@ try {
     equal(hosts.filter(host => /sentry/i.test(host)), [], 'requests to Sentry from a page');
   });
 
+  // Before the relay's allowance for this machine's address is used up below (EB-8).
+  await check('EB-9', 'pages in Firefox and WebKit get their reports through the relay too: each names this site as its origin', async () => {
+    const engines = [['firefox', firefox], ['webkit', webkit]];
+    for (const [name, engine] of engines) {
+      const before = eventsReceived().length;
+      const other = await engine.launch();
+      try {
+        const its = await open(await localContext(other, origin, { external: report.externalRequests }), '/classroom');
+        await until(`the hook in ${name}`, () => hasHook(its.page), 12_000);
+        await its.page.evaluate(name => { window.__ihearReport(new Error(`check: from ${name}`), 'engine-check'); }, name);
+        await until(`the report from ${name}`, () => eventsReceived().length === before + 1);
+        equal(eventsReceived().at(-1).exception.values.at(-1).value, `check: from ${name}`, `${name}'s words`);
+        await until(`the relay's answer to ${name}`, () => its.relayed.length === 1);
+        equal(its.relayed[0], { status: 200, method: 'POST' }, `the relay's answer to ${name}`);
+      } finally {
+        await other.close();
+      }
+    }
+    report.notes.enginesChecked = ['chromium', ...engines.map(([name]) => name)];
+  });
+
   await check('EB-7', 'the relay refuses what is not this site\'s own error report', async () => {
     const event = { message: 'refused or not' };
     const before = received.length;
-    equal((await post(envelopeOf(MADE_UP_DSN, event), { origin: 'https://elsewhere.example' })).status, 403, 'another site\'s page');
+    equal((await post(envelopeOf(MADE_UP_DSN, event), { from: 'https://elsewhere.example' })).status, 403, 'another site\'s page');
+    equal((await post(envelopeOf(MADE_UP_DSN, event), { from: null })).status, 403, 'a sender that names no origin (no browser)');
     equal((await post(envelopeOf(MADE_UP_DSN.replace('/4500000000000001', '/4500000000000002'), event))).status, 400, 'another project');
     equal((await post('not an envelope')).status, 400, 'not an envelope');
     equal((await post('x'.repeat(ENVELOPE_MAX_BYTES + 10))).status, 413, 'too large');
