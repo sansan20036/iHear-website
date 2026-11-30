@@ -18,6 +18,7 @@ import { PAGE_REPORT_LIMIT, RELAY_LIMIT_PER_MINUTE, ENVELOPE_MAX_BYTES, parseEnv
 export const MADE_UP_DSN = 'https://0123456789abcdef0123456789abcdef@o4500000000000000.ingest.us.sentry.io/4500000000000001';
 const KEY = 'Zq3vX9a_BcD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4y';   // made up, in the form of a classroom key
 const ROOM = 'ROOM-0123456789abcdef0123456789abcdef';        // made up, in the form of a lesson's id
+const SITE_COOKIE = 'planted-site-cookie-0123456789';        // made up, a cookie of this site's own
 const sitePort = Number(process.env.ERROR_REPORT_SMOKE_PORT ?? 3362), standInPort = sitePort + 1;
 
 // --- the stand-in for Sentry ------------------------------------------------------------------
@@ -61,14 +62,18 @@ async function until(what, test, ms = 8000) {
 // A page with a record of the scripts it loaded and of what it sent to the relay.
 async function open(context, address) {
   const page = await context.newPage();
-  const scripts = new Map(), relayed = [];
+  const scripts = new Map(), relayed = [], cookiesSent = [];
   page.on('response', async response => {
     const url = response.url();
     if (response.request().resourceType() === 'script') { try { scripts.set(url, await response.text()); } catch { scripts.set(url, ''); } }
-    if (new URL(url).pathname === '/api/error-report') relayed.push({ status: response.status(), method: response.request().method() });
+    if (new URL(url).pathname === '/api/error-report') {
+      relayed.push({ status: response.status(), method: response.request().method() });
+      // The cookies the page's own request to the relay carried.
+      try { cookiesSent.push((await response.request().allHeaders()).cookie ?? ''); } catch { cookiesSent.push('(unreadable)'); }
+    }
   });
   await page.goto(`${origin}${address}`, { waitUntil: 'load' });
-  return { page, scripts, relayed };
+  return { page, scripts, relayed, cookiesSent };
 }
 const hasHook = page => page.evaluate(() => typeof window.__ihearReport === 'function');
 // As in the classroom's own browsers check: over http://localhost WebKit applies the production
@@ -116,6 +121,7 @@ try {
 
   await check('EB-3', 'an error nobody caught reaches the stand-in through the relay, rebuilt', async () => {
     const before = eventsReceived().length;
+    await context.addCookies([{ name: 'check_site_cookie', value: SITE_COOKIE, url: origin, httpOnly: true, sameSite: 'Lax' }]);
     await room.page.evaluate(([room, key]) => { setTimeout(() => { throw new Error(`check: could not open /classroom/${room}#k=${key} for someone@example.com`); }, 0); }, [ROOM, KEY]);
     await until('one report at the stand-in', () => eventsReceived().length === before + 1);
     const event = eventsReceived().at(-1), text = JSON.stringify(event), sent = received.at(-1);
@@ -131,6 +137,12 @@ try {
     // The stand-in has the report before the relay has answered the page: the answer is waited for.
     await until('the relay\'s answer to the page', () => room.relayed.length === 1);
     equal(room.relayed[0], { status: 200, method: 'POST' }, 'the relay\'s answer to the page');
+    // The page's report goes to the relay as its other requests do, with the site's own cookie: a
+    // protected test site turns away a request without one (met on the test site, 2026-12-01).
+    // The relay hands none of it on, neither as a header nor in what it sends.
+    await until('the record of the page\'s own request', () => room.cookiesSent.length === 1);
+    truthy(room.cookiesSent[0].includes(SITE_COOKIE), `the page's report went to the relay without the site's own cookie (${room.cookiesSent[0] || 'no cookie'})`);
+    truthy(!sent.bytes.toString('utf8').includes(SITE_COOKIE) && !JSON.stringify(sent.headers).includes(SITE_COOKIE), 'the site\'s cookie left the site');
   });
 
   await check('EB-4', 'an error the page\'s own code hands over arrives with where it was, and a promise nobody answered arrives too', async () => {
@@ -166,6 +178,11 @@ try {
     const hosts = [...new Set(report.externalRequests.map(url => new URL(url).hostname))];
     report.notes.otherSitesAskedFor = hosts;
     equal(hosts.filter(host => /sentry/i.test(host)), [], 'requests to Sentry from a page');
+    // And of all the relay has sent on so far (the page's reports since EB-3 came with the site's
+    // cookie), none carries a cookie, as a header or inside.
+    truthy(received.length >= PAGE_REPORT_LIMIT - 1, `the stand-in has only ${received.length} reports`);
+    equal(received.filter(one => one.headers.cookie !== undefined || JSON.stringify(one.headers).includes(SITE_COOKIE) || one.bytes.toString('utf8').includes(SITE_COOKIE)).length, 0, 'reports the relay sent on with a cookie');
+    report.notes.forwardedWithoutCookie = received.length;
   });
 
   // Before the relay's allowance for this machine's address is used up below (EB-8).

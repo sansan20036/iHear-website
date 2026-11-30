@@ -51,7 +51,11 @@ export function startErrorReport(dsn: string, early: unknown[] = []) {
     maxBreadcrumbs: 30,
     normalizeDepth: 3,
     ignoreErrors: [/^ResizeObserver loop/],
-    transportOptions: { fetchOptions: { credentials: "omit" } },
+    // A report goes to this site's own relay as the page's other requests do, with the site's own
+    // cookies. "omit" was tried first and kept every report from a protected test site out: Vercel
+    // lets a request through to it only with its own cookie (seen on the test site, 2026-12-01).
+    // Nothing more leaves for it: the relay reads no cookie and hands none on.
+    transportOptions: { fetchOptions: { credentials: "same-origin" } },
     beforeBreadcrumb: (crumb) => scrubBreadcrumb(crumb),
     beforeSend: (event) => {
       if (sent >= PAGE_REPORT_LIMIT) return null;
