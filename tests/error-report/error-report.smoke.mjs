@@ -71,6 +71,21 @@ async function open(context, address) {
   return { page, scripts, relayed };
 }
 const hasHook = page => page.evaluate(() => typeof window.__ihearReport === 'function');
+// As in the classroom's own browsers check: over http://localhost WebKit applies the production
+// CSP's upgrade-insecure-requests and asks for every script by https, which this local server does
+// not serve. Only that directive is dropped from a page's answer; served by https it changes
+// nothing. Every other request goes on to the context's own rule (nothing outside this site).
+async function withoutUpgrade(context) {
+  await context.route('**/*', async route => {
+    if (route.request().resourceType() !== 'document' || new URL(route.request().url()).origin !== origin) return route.fallback();
+    const response = await route.fetch();
+    const headers = { ...response.headers() };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'content-security-policy') headers[key] = headers[key].split(';').map(part => part.trim()).filter(part => part && part.toLowerCase() !== 'upgrade-insecure-requests').join('; ');
+    }
+    return route.fulfill({ response, headers });
+  });
+}
 // A request as a page of this site sends it: a browser names the page's site (Origin) with every
 // POST. `from: null` leaves it out, as a program that is no browser does.
 const post = (body, { from = origin, ...headers } = {}) => fetch(`${origin}/api/error-report`, { method: 'POST', headers: { 'content-type': 'text/plain;charset=UTF-8', ...(from ? { origin: from } : {}), ...headers }, body });
@@ -113,7 +128,9 @@ try {
     truthy(event.exception.values.at(-1).stacktrace?.frames?.length > 0, 'no place in the code');
     // What the relay itself sent on: no cookie, no address of the person.
     equal([sent.headers.cookie, sent.headers['x-forwarded-for'], sent.headers['content-type']], [undefined, undefined, 'application/x-sentry-envelope'], 'the relay\'s own request');
-    equal(room.relayed.at(-1), { status: 200, method: 'POST' }, 'the relay\'s answer to the page');
+    // The stand-in has the report before the relay has answered the page: the answer is waited for.
+    await until('the relay\'s answer to the page', () => room.relayed.length === 1);
+    equal(room.relayed[0], { status: 200, method: 'POST' }, 'the relay\'s answer to the page');
   });
 
   await check('EB-4', 'an error the page\'s own code hands over arrives with where it was, and a promise nobody answered arrives too', async () => {
@@ -158,7 +175,9 @@ try {
       const before = eventsReceived().length;
       const other = await engine.launch();
       try {
-        const its = await open(await localContext(other, origin, { external: report.externalRequests }), '/classroom');
+        const itsContext = await localContext(other, origin, { external: report.externalRequests });
+        if (engine === webkit) await withoutUpgrade(itsContext);
+        const its = await open(itsContext, '/classroom');
         await until(`the hook in ${name}`, () => hasHook(its.page), 12_000);
         await its.page.evaluate(name => { window.__ihearReport(new Error(`check: from ${name}`), 'engine-check'); }, name);
         await until(`the report from ${name}`, () => eventsReceived().length === before + 1);
