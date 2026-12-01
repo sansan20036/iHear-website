@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 
 // 2026-11-29 (「老師本人授權」): where the fixed rooms' recordings go. The owner connects her own
 // Google account here; the site makes the folder 「iHear 線上教室錄影」 in that account's My Drive
-// and files every recording into it. Shown only where the site keeps its own Drive grant
+// and files every recording into it (2026-12-01: the same account connecting again keeps that
+// folder, also after she moved it into another folder of hers). Shown only where the site keeps its own Drive grant
 // (CLASSROOM_DRIVE_GRANT=site; otherwise the API answers 404 and nothing is shown).
 
 type DriveCheck = {
@@ -121,7 +122,7 @@ export function DriveCard() {
             {view.folderUrl && <>　<a href={view.folderUrl} target="_blank" rel="noopener noreferrer">在 Google 雲端硬碟打開</a></>}
           </p>
           <p>連接時間：{when(view.grantedAt)}</p>
-          {view.refreshExpiresAt && <p data-drive-expires>這次授權到 {when(view.refreshExpiresAt)} 為止（Google 的應用程式還在「測試」狀態時，授權只有 7 天）。到期前請按「重新連接」。</p>}
+          {view.refreshExpiresAt && <p data-drive-expires>這次授權到 {when(view.refreshExpiresAt)} 為止（Google 的應用程式還在「測試」狀態時，授權只有 7 天）。到期前請按「重新連接」，並選同一個 Google 帳號：錄影會繼續放進同一個資料夾（把它搬進別的資料夾也一樣）。</p>}
           {!view.readable && <p role="alert" className="admin-error">網站讀不到保存的授權，請按「重新連接」。</p>}
           {words && <p role={words.problem ? "alert" : "status"} className={words.problem ? "admin-error" : undefined} data-drive-check={view.check?.sharing}>{words.text}</p>}
           <p className="admin-toolbar">
@@ -133,7 +134,7 @@ export function DriveCard() {
       ) : (
         <>
           <p data-drive-none>{view.state === "removed" ? "已經中斷連接。" : "還沒有連接。"}錄影會先留在 Zoom 雲端，連接之後自動放進 Google 雲端硬碟。</p>
-          <p>按下按鈕會到 Google 的頁面：請選擇要存放錄影的 Google 帳號，並同意「查看、編輯、建立及刪除這個應用程式使用的特定 Google 雲端硬碟檔案」這一項（網站只看得到它自己建立的檔案）。網站會在那個帳號的「我的雲端硬碟」建立資料夾「iHear 線上教室錄影」，錄影都放在裡面；除非您自己分享，只有您看得到。</p>
+          <p>按下按鈕會到 Google 的頁面：請選擇要存放錄影的 Google 帳號，並同意「查看、編輯、建立及刪除這個應用程式使用的特定 Google 雲端硬碟檔案」這一項（網站只看得到它自己建立的檔案）。網站會在那個帳號的「我的雲端硬碟」建立資料夾「iHear 線上教室錄影」（這個帳號之前連接過的話，沿用原本的資料夾），錄影都放在裡面；除非您自己分享，只有您看得到。</p>
           <p className="admin-toolbar"><button type="button" className="admin-button primary" disabled={busy} onClick={() => void post("connect")}>連接 Google Drive</button></p>
         </>
       )}

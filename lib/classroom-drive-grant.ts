@@ -15,6 +15,8 @@ import type { ClassroomEvent, ClassroomStore } from "./classroom-store";
 // DRIVE-GRANT pseudo lesson, replaced by each new connection: no migration). The recordings go
 // into a folder the site makes in that account's My Drive, so nobody else can open them unless the
 // owner shares the folder (the filing's sharing check still runs before every upload).
+// 2026-12-01 (the user: 重新連接沿用原資料夾): connecting again with the same Google account keeps
+// that folder, also after its owner moved it into another folder of hers (previousFolder below).
 //
 // No Google Cloud change is needed: the grant uses the site's sign-in client (AUTH_GOOGLE_ID and
 // AUTH_GOOGLE_SECRET) and its registered return address, /api/auth/callback/google. The sign-in
@@ -209,7 +211,15 @@ export async function finishDriveConnect({ url, connect, principal, store, env =
     return { ok: false, reason: "SCOPE" };
   }
   if (!refreshToken || !accessToken) return { ok: false, reason: "NO_REFRESH_TOKEN" };
-  const folderName = driveFolderName(env);
+  // The fact kept now: its folder may be kept, and the new grant comes after it (a removal can
+  // carry a later moment).
+  let previous: GrantFact | null;
+  try {
+    previous = await grantFact(store);
+  } catch {
+    return { ok: false, reason: "STORE" };
+  }
+  let folderName = driveFolderName(env);
   let account: string | null = null;
   let folderId: string;
   let problems: string[];
@@ -220,20 +230,19 @@ export async function finishDriveConnect({ url, connect, principal, store, env =
     const user = answer.ok ? ((await answer.json().catch(() => ({}))) as { user?: { emailAddress?: unknown } }).user : null;
     account = typeof user?.emailAddress === "string" ? user.emailAddress.toLowerCase() : null;
     const drive = createGoogleDrive({ accessToken: async () => accessToken, apiBase: endpoints.api, fetchImpl });
-    folderId = await drive.ensureFolder("root", folderName);
+    const kept = await previousFolder(drive, previous, account);
+    if (kept) {
+      folderId = kept.id;
+      if (kept.name) folderName = kept.name;
+    } else {
+      folderId = await drive.ensureFolder("root", folderName);
+    }
     problems = drivePermissionProblems(await drive.permissions(folderId), domainsAllowed(env));
   } catch {
     return { ok: false, reason: "FOLDER" };
   }
   const expiresIn = Number(body.refresh_token_expires_in);
-  // After the fact kept now (a removal can carry a later moment), so the new grant replaces it.
-  let after = 0;
-  try {
-    after = (await grantFact(store))?.occurredAt ?? 0;
-  } catch {
-    return { ok: false, reason: "STORE" };
-  }
-  const at = Math.max(now, after + 1);
+  const at = Math.max(now, (previous?.occurredAt ?? 0) + 1);
   const fact: GrantFact = {
     key: DRIVE_GRANT_KEY, lessonId: DRIVE_GRANT_LESSON, type: GRANT_TYPE, source: "server", state: "connected",
     sealed: sealValue({ refreshToken }, "token", env),
@@ -248,6 +257,22 @@ export async function finishDriveConnect({ url, connect, principal, store, env =
     return { ok: false, reason: "STORE" };
   }
   return { ok: true, account, folderName, sharing: problems };
+}
+
+// The folder the site already files into, kept when the same Google account connects again (also
+// after 「中斷連接」): Drive keeps a folder's id when its owner moves it, and a folder the site made
+// stays within drive.file wherever it is, so the recordings keep going where she put them. Another
+// account, a folder Google no longer has (or keeps in the trash), or no folder kept: none, and the
+// site's folder in My Drive is found or made as before. Google not answering stops the connection
+// (FOLDER: the owner presses again) rather than switching the recordings to another folder.
+type FolderReader = { getFile(id: string): Promise<{ name?: unknown; trashed?: boolean } | null> };
+async function previousFolder(drive: FolderReader, previous: GrantFact | null, account: string | null): Promise<{ id: string; name: string | null } | null> {
+  const id = typeof previous?.folderId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(previous.folderId) ? previous.folderId : null;
+  const before = typeof previous?.account === "string" ? previous.account.toLowerCase() : null;
+  if (!id || !account || before !== account) return null;
+  const folder = await drive.getFile(id);
+  if (!folder || folder.trashed) return null;
+  return { id, name: typeof folder.name === "string" && folder.name.trim() ? folder.name.trim().slice(0, 200) : null };
 }
 
 // --- The stored grant -----------------------------------------------------------------------------
@@ -358,7 +383,8 @@ export async function checkDriveGrant(store: ClassroomStore, { env = process.env
 }
 
 // An owner's 「中斷連接」: Google is asked to revoke the grant (the site can no longer reach the
-// Drive), and the stored token is replaced by a removal fact. The folder and its recordings stay.
+// Drive), and the stored token is replaced by a removal fact. The folder and its recordings stay;
+// the removal remembers which folder it was, so the same account connecting again keeps it.
 export async function disconnectDrive(store: ClassroomStore, { actor, env = process.env, fetchImpl = globalThis.fetch, now = Date.now() }: { actor: string; env?: Env; fetchImpl?: typeof fetch; now?: number }) {
   const fact = await grantFact(store);
   const token = fact?.state === "connected" ? unsealValue<{ refreshToken?: unknown }>(fact.sealed, "token", env) : null;
@@ -374,6 +400,7 @@ export async function disconnectDrive(store: ClassroomStore, { actor, env = proc
   const removal: GrantFact = {
     key: DRIVE_GRANT_KEY, lessonId: DRIVE_GRANT_LESSON, type: GRANT_TYPE, source: "server", state: "removed",
     account: typeof fact?.account === "string" ? fact.account : null, actor, removedAt: now, revoked, occurredAt: Math.max(now, (fact?.occurredAt ?? 0) + 1), receivedAt: now,
+    ...(typeof fact?.folderId === "string" ? { folderId: fact.folderId, folderName: typeof fact.folderName === "string" ? fact.folderName : null } : {}),
   };
   await store.transaction((tx) => tx.keepLatest(removal));
   return { revoked };

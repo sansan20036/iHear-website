@@ -265,6 +265,62 @@ describe("the site's own Drive grant (CLASSROOM_DRIVE_GRANT=site)", () => {
     expect((await (await read(true)).json()).drive).toMatchObject({ state: "connected", check: { token: "ok", sharing: "private" } });
   });
 
+  // 2026-12-01 (the user: 重新連接沿用原資料夾): the teacher moves the site's folder into a folder of
+  // her own; the weekly 「重新連接」 (Google's Testing grants last 7 days) must keep filing there.
+  test("connecting again with the same account keeps the folder the recordings go to, also after she moved and renamed it and after 「中斷連接」; another account or a trashed folder get the site's folder in My Drive, and Google not answering changes nothing", async () => {
+    const FOLDER_TYPE = "application/vnd.google-apps.folder";
+    const keptFolder = async () => (await grant.siteDriveGrant(classroomStore(), ENV)).folderId;
+    const keptFact = async () => (await classroomStore().eventsFor([grant.DRIVE_GRANT_LESSON])).find((event) => event.key === grant.DRIVE_GRANT_KEY);
+    const site = mock.files.get(await keptFolder());
+    mock.files.set("her-own-folder", { id: "her-own-folder", name: "老師自己的資料夾", parentId: "root", mimeType: FOLDER_TYPE, appProperties: {}, size: 0, md5: null, createdTime: Date.now() - 60_000, trashed: false });
+    Object.assign(site, { parentId: "her-own-folder", name: "iHear 錄影（搬過）" });
+
+    const again = await connect();
+    expect(again.returned.headers.get("location")).toBe(`${ORIGIN}/admin/classrooms/rooms?drive=connected`);
+    expect(await keptFolder()).toBe(site.id);
+    expect(folders().filter((folder) => folder.parentId === "root" && folder.name === "iHear 線上教室錄影")).toHaveLength(0);
+    expect((await (await read(true)).json()).drive).toMatchObject({ state: "connected", folderName: "iHear 錄影（搬過）", folderUrl: `https://drive.google.com/drive/folders/${site.id}`, check: { folder: "ok", sharing: "private" } });
+    // Her folder opened to anyone with the link reaches the moved folder too: the check says so (and filing refuses).
+    mock.files.get("her-own-folder").sharing = [{ type: "anyone", role: "reader" }];
+    expect((await (await read(true)).json()).drive.check).toMatchObject({ sharing: "blocked", problems: ["PUBLIC_LINK"] });
+    mock.files.get("her-own-folder").sharing = [];
+
+    // 「中斷連接」 remembers the folder (not shown while disconnected); connecting again keeps it.
+    expect(await (await post({ action: "disconnect" })).json()).toMatchObject({ drive: { state: "removed", folderUrl: null, folderName: null } });
+    expect(await keptFact()).toMatchObject({ state: "removed", folderId: site.id });
+    await connect();
+    expect(await keptFolder()).toBe(site.id);
+
+    // Google not answering about the kept folder: the connection stops (FOLDER), nothing kept changes.
+    const before = JSON.stringify(await classroomStore().eventsFor([grant.DRIVE_GRANT_LESSON]));
+    const silent = async (url, init) => (new URL(String(url)).pathname === `/drive/v3/files/${site.id}` && (init?.method ?? "GET") === "GET"
+      ? new Response(JSON.stringify({ error: { code: 500, message: "backendError", errors: [{ reason: "backendError" }] } }), { status: 500, headers: { "content-type": "application/json" } })
+      : fetch(url, init));
+    signedIn(OWNER);
+    const pressed = await post({ action: "connect" });
+    const cookie = pressed.cookies.get(grant.DRIVE_CONNECT_COOKIE).value;
+    const back = new URL((await fetch((await pressed.json()).url, { redirect: "manual" })).headers.get("location"));
+    const connectData = grant.connectOf(back, `${grant.DRIVE_CONNECT_COOKIE}=${cookie}`, { env: ENV });
+    expect(await grant.finishDriveConnect({ url: back, connect: connectData, principal: { email: OWNER, role: "owner" }, store: classroomStore(), env: ENV, fetchImpl: silent })).toEqual({ ok: false, reason: "FOLDER" });
+    expect(JSON.stringify(await classroomStore().eventsFor([grant.DRIVE_GRANT_LESSON]))).toBe(before);
+
+    // The kept grant was another account's: the new account's own folder in its My Drive.
+    const fact = await keptFact();
+    await classroomStore().transaction((tx) => tx.keepLatest({ ...fact, account: "someone.else@example.test", occurredAt: fact.occurredAt + 1 }));
+    await connect();
+    const own = await keptFolder();
+    expect(own).not.toBe(site.id);
+    expect(mock.files.get(own)).toMatchObject({ name: "iHear 線上教室錄影", parentId: "root", trashed: false });
+
+    // The kept folder is in the trash: a new one in My Drive (the trashed one is left as it is).
+    mock.files.get(own).trashed = true;
+    await connect();
+    const fresh = await keptFolder();
+    expect([fresh === own, fresh === site.id]).toEqual([false, false]);
+    expect(mock.files.get(fresh)).toMatchObject({ name: "iHear 線上教室錄影", parentId: "root", trashed: false });
+    expect((await (await read(true)).json()).drive).toMatchObject({ state: "connected", folderName: "iHear 線上教室錄影", check: { token: "ok", folder: "ok", sharing: "private" } });
+  });
+
   test("a revoked or expired grant reads 「授權已經失效」 in the check and pauses filing (DRIVE_AUTH)", async () => {
     // Revoked behind the site's back (the owner removed the app in her Google account, or 7 days passed in Testing).
     const kept = await grant.siteDriveGrant(classroomStore(), ENV);
