@@ -233,7 +233,7 @@ try {
     await tutorContext.close();
   });
 
-  await check('a visitor: the welcome, both ways in, the steps and the device check on its own page (the only one of the two allowed the camera)', async () => {
+  await check('a visitor: the welcome, the way in with a link (no tutor sign-in since 2026-12-01), the steps and the device check on its own page (the only one of the two allowed the camera)', async () => {
     const visitorContext = await context({ viewport: { width: 1440, height: 900 } });
     await visitorContext.addInitScript(deviceProbe);
     const page = watch(await visitorContext.newPage());
@@ -241,7 +241,10 @@ try {
     expect(lobby.headers()['permissions-policy']).toContain('camera=()');
     await expect(page.getByRole('heading', { level: 1, name: '歡迎來到 iHear 線上教室' })).toBeVisible();
     await expect(page.getByLabel('貼上個人課程連結')).toBeVisible();
-    await expect(page.getByRole('link', { name: '小老師：使用 Google 登入' })).toHaveAttribute('href', '/api/auth/signin?callbackUrl=%2Fclassroom');
+    await expect(page.getByText('學生和小老師都用 iHear 給的連結進入。')).toBeVisible();
+    await expect(page.getByRole('link', { name: '小老師：使用 Google 登入' })).toHaveCount(0);
+    await expect(page.locator('#lobby-tutors, a[href^="/api/auth/signin"]')).toHaveCount(0);
+    await expect(page.locator('.lobby-paths .lobby-path')).toHaveCount(2);
     await expect(page.locator('.lobby-steps li')).toHaveCount(3);
     expect(await page.evaluate(() => window.__deviceRequests)).toBe(0);
     await shot(page, '05-lobby-visitor');

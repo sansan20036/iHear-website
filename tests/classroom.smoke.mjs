@@ -584,15 +584,16 @@ try {
     await visitorContext.close();
   });
 
-  await check("/classroom once open (the real answer, or replayed in this browser while the switch is off): the tutor sign-in, and a pasted link opens only this site's room", async () => {
+  await check("/classroom once open (the real answer, or replayed in this browser while the switch is off): no tutor sign-in (2026-12-01), and a pasted link opens only this site's room", async () => {
     const visitorContext = await context({ locale: 'zh-TW', viewport: { width: 390, height: 844 } });
     const visitor = watch(await visitorContext.newPage());
     if (!released) await visitor.route('**/api/classroom/entry', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ released: true, preview: false, signedIn: false }) }));
     const requests = [];
     visitor.on('request', item => requests.push(item.url()));
     await visitor.goto(`${origin}/classroom`);
-    await expect(visitor.getByRole('link', { name: '小老師：使用 Google 登入' })).toHaveAttribute('href', '/api/auth/signin?callbackUrl=%2Fclassroom');
     await expect(visitor.getByText('請使用 iHear 寄給你的個人課程連結進入教室')).toBeVisible();
+    await expect(visitor.getByRole('link', { name: '小老師：使用 Google 登入' })).toHaveCount(0);
+    await expect(visitor.locator('a[href^="/api/auth/signin"]')).toHaveCount(0);
     const box = visitor.getByLabel('貼上個人課程連結');
     const go = visitor.getByRole('button', { name: '前往教室' });
     // Another site's address, even with a real key in it, is refused, cleared and never opened.

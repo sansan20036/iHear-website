@@ -20,6 +20,11 @@ import { LobbyIcon, LobbyNav } from "./classroom-lobby-parts";
 // (students with their link, tutors with Google), the three steps to class, a device check (its own
 // page: this one may not use the camera or microphone) and where to get help. A signed-in tutor
 // sees their lessons first, the next one marked, each in their own time and Taipei's.
+//
+// 2026-12-01 (the user: 把小老師 Google 登入入口拿掉): tutors come in with their room's tutor link, as
+// students do with theirs, so a visitor sees one way in (the link) beside the device check. Signing in
+// still works for staff (the closed page's 工作人員登入, the site's own sign-in), and a signed-in
+// tutor still sees their lessons here.
 
 type MyLesson = {
   lessonId: string; code: string; startsAt: string; endsAt: string; opensAt: string; closesAt: string;
@@ -129,17 +134,6 @@ export default function ClassroomHome() {
     </section>
   );
 
-  const tutorPath = (
-    <section className="lobby-card lobby-path" aria-labelledby="lobby-tutors">
-      <div className="lobby-path-head">
-        <span className="lobby-path-icon"><LobbyIcon name="tutor" /></span>
-        <h2 id="lobby-tutors">{text.tutorTitle}</h2>
-      </div>
-      <p>{text.tutorIntro}</p>
-      <a className="classroom-room-primary lobby-signin" href={SIGN_IN}>{text.tutorSignIn}</a>
-    </section>
-  );
-
   const checkCard = (
     <section className="lobby-card lobby-path lobby-check-card" aria-labelledby="lobby-check">
       <div className="lobby-path-head">
@@ -230,10 +224,9 @@ export default function ClassroomHome() {
         <>
           <div className="lobby-paths">
             {studentPath}
-            {tutorPath}
+            {checkCard}
           </div>
           {steps}
-          <div className="lobby-check-wide">{checkCard}</div>
         </>
       )}
 

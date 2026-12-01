@@ -86,13 +86,7 @@
 .lobby-path-head h2 { font-size: 1.3rem; }
 .lobby-path-icon { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 14px; background: var(--room-orange-soft); color: var(--room-accent); }
 .lobby-path > p { color: var(--lobby-soft); line-height: 1.7; }
-.lobby-signin, .lobby-check-link { justify-self: start; }
-/* For a visitor the device check is one wide band: what it is on the left, the way in on the right. */
-@media (min-width: 761px) {
-  .lobby-check-wide .lobby-check-card { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 28px; }
-  .lobby-check-wide .lobby-check-card .lobby-path-head, .lobby-check-wide .lobby-check-card > p { grid-column: 1; }
-  .lobby-check-wide .lobby-check-card .lobby-check-link { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
-}
+.lobby-check-link { justify-self: start; }
 .classroom-paste { display: grid; gap: 8px; }
 .classroom-paste label { font-weight: 800; color: var(--room-accent); }
 .classroom-paste-row { display: flex; flex-wrap: wrap; gap: 8px; }
