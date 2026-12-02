@@ -28,7 +28,12 @@ export async function POST(request: Request) {
     return respond({ error: "The classroom is not available yet", code: "PROVIDER_UNAVAILABLE" }, 503);
   }
   try {
-    return respond({ ok: true, ...(await runClassroomTick({ store: classroomStore(), provider, drive, now: Date.now(), workerId: `admin-${access.principal.email}` })) }, 200);
+    const store = classroomStore();
+    const summary = await runClassroomTick({ store, provider, drive, now: Date.now(), workerId: `admin-${access.principal.email}` });
+    // 2026-12-03: how many lessons still have a recording on its way to Drive, so the owners' pages
+    // can say so and ask before being closed (nothing else moves it while no page is open). null: not read.
+    const filingOpen = await store.listOpenFilingLessonIds().then((ids) => ids.length, () => null);
+    return respond({ ok: true, ...summary, filingOpen }, 200);
   } catch {
     return respond({ error: "The classroom tick did not finish; it is safe to retry" }, 503);
   }

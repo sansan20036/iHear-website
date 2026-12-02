@@ -512,6 +512,9 @@ describe("a recorded lesson, synthetic end to end", () => {
     at("2026-11-24T12:00:00Z");
     expect((await scheduled(`Bearer ${SCHEDULED}`)).status).toBe(200);
     expect(cardOf(await overview(), "TEST-L10")?.filing.status).toBe("BLOCKED");
+    // 2026-12-03: a recording blocked on its way to Drive still counts as on its way: the owners' pages
+    // say so and ask before being closed (they keep retrying it while open).
+    expect((await tick()).filingOpen).toBeGreaterThanOrEqual(1);
 
     // Space is freed: the next scheduled tick files it, and Zoom's copy goes only after that.
     vi.stubEnv("CLASSROOM_DRIVE_LOCAL_QUOTA_BYTES", "");

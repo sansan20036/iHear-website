@@ -77,7 +77,47 @@ try {
     if (folders.length !== 1 || folders[0].parentId !== 'root') throw new Error('the site did not make exactly one folder in My Drive');
     // The sign-in route's address took the return: the stand-in saw one code exchange.
     if (google.log.filter((entry) => entry.path === '/token').length < 2) throw new Error('no code exchange and refresh at the stand-in');
+    // 2026-12-03: the space left (the stand-in: 15 GB, nothing filed) as a plain line; no expiry warning yet.
+    await expect(card.locator('[data-drive-space]')).toHaveAttribute('data-drive-space', 'ok');
+    await expect(card.locator('[data-drive-space]')).toContainText('Google 雲端硬碟還有 15.0 GB 可用');
+    await expect(card.locator('[data-drive-expiry]')).toHaveCount(0);
     await shot(page, 'd2-connected');
+  });
+
+  // 2026-12-03 (the user: 「不然錄影失敗或是無法上傳到 Google Drive 就不太好了」). The stand-in cannot be
+  // made nearly full or near its grant's end on demand, so the card's own answer is rewritten here.
+  await check('D2b', 'Drive 卡片提早警告：空間少於 5 GB 黃色、少於 1 GB 紅色；授權剩不到 2 天黃色、到期紅色', async () => {
+    const GIB = 1024 ** 3;
+    let rewrite = null;
+    const checkAnswer = (url) => url.pathname === '/api/admin/classrooms/drive' && url.searchParams.get('check') === '1';
+    await page.route(checkAnswer, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      rewrite?.(body.drive);
+      await route.fulfill({ response, json: body });
+    });
+    rewrite = (drive) => { drive.check.space = { limit: 15 * GIB, usage: 12 * GIB }; drive.refreshExpiresAt = new Date(Date.now() + 20.5 * 3_600_000).toISOString(); };
+    await page.reload();
+    const space = card.locator('[data-drive-space]');
+    const expiry = card.locator('[data-drive-expiry]');
+    await expect(space).toHaveAttribute('data-drive-space', 'warn');
+    await expect(space).toHaveClass(/warning/);
+    await expect(space).toContainText('只剩 3.0 GB');
+    await expect(expiry).toHaveAttribute('data-drive-expiry', 'warn');
+    await expect(expiry).toContainText('再過大約 20 小時就到期');
+    await shot(page, 'd2b-warnings');
+    rewrite = (drive) => { drive.check.space = { limit: 15 * GIB, usage: 14.5 * GIB }; drive.refreshExpiresAt = new Date(Date.now() - 60_000).toISOString(); };
+    await page.reload();
+    await expect(space).toHaveAttribute('data-drive-space', 'low');
+    await expect(space).not.toHaveClass(/warning/);
+    await expect(space).toContainText('快滿了：只剩 0.5 GB');
+    await expect(expiry).toHaveAttribute('data-drive-expiry', 'low');
+    await expect(expiry).toContainText('請馬上按「重新連接」');
+    await shot(page, 'd2b-problems');
+    await page.unroute(checkAnswer);
+    await page.reload();
+    await expect(space).toHaveAttribute('data-drive-space', 'ok');
+    await expect(expiry).toHaveCount(0);
   });
 
   await check('D3', '資料夾被設成「知道連結的任何人」：按「重新檢查」顯示錄影不會放進去', async () => {

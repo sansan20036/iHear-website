@@ -649,6 +649,55 @@ try {
     await shot(admin, 'r11-deleted-and-made-again');
   });
 
+  // 2026-12-03 (Room2's 2-hour recording waited for hours: the overview ticked only while it was in front,
+  // and nothing else moves a recording to Drive). The server's answers are played here (a recording that
+  // needs several ticks cannot be made slow enough on this computer): what is checked is the pages.
+  await check('R12', '錄影還在存進 Google 雲端硬碟時：被別的視窗蓋住的「固定教室」頁照樣推進，一次沒搬完就馬上再推一次；頁面寫「還有 1 堂課的錄影還沒存進 Google 雲端硬碟」，這時關頁面會先問；存完那行字就消失；被蓋住的總覽照樣推進，只是不重讀課程', async () => {
+    const page = await (await context({ email: owner })).newPage();
+    page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !expectedDriveCardAnswer(message)) report.pageProblems.push(`owner-filing: ${message.text()}`); });
+    page.on('pageerror', error => report.pageProblems.push(`owner-filing: ${error.message}`));
+    const dialogs = [];
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void dialog.dismiss(); });
+    // A recording part-way through for three ticks, then still waiting (another page is moving it).
+    const queue = [{ continued: 1, filingOpen: 1 }, { continued: 1, filingOpen: 1 }, { continued: 1, filingOpen: 1 }, { continued: 0, filingOpen: 1 }];
+    let after = { continued: 0, filingOpen: 1 };
+    const ticks = [];
+    const reads = [];
+    await page.route('**/api/admin/classrooms/tick', route => {
+      ticks.push(Date.now());
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, ...(queue.shift() ?? after) }) });
+    });
+    page.on('request', request => { if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/admin/classrooms') reads.push(Date.now()); });
+    // Another window in front the whole time.
+    await page.addInitScript(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+    const opened = Date.now();
+    await page.goto(`${origin}/admin/classrooms/rooms`);
+    await expect.poll(() => ticks.length).toBe(4);
+    expect(ticks[3] - opened).toBeLessThan(10_000); // back to back, not one every 15 seconds
+    const notice = page.locator('[data-filing-open]');
+    await expect(notice).toHaveAttribute('data-filing-open', '1');
+    await expect(notice).toContainText('還有 1 堂課的錄影還沒存進 Google 雲端硬碟');
+    await shot(page, 'r12-filing-open');
+    // Closing now asks first (the browser's own question; it needs the page to have been used once).
+    await page.locator('h1').click();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => dialogs).toEqual(['beforeunload']);
+    expect(page.isClosed()).toBe(false);
+    // Filed: the next tick (every 15 seconds, also while hidden) says so and the line goes.
+    after = { continued: 0, filingOpen: 0 };
+    await expect(notice).toHaveCount(0, { timeout: 20_000 });
+    // The overview, hidden too: it ticks on, and reads its lessons only once (on opening).
+    const readsAtOpening = reads.length;
+    await page.goto(`${origin}/admin/classrooms`);
+    await expect(page.locator('[data-overview-intro]')).toContainText('可以切到別的分頁或視窗');
+    await expect.poll(() => reads.length).toBe(readsAtOpening + 1);
+    const before = { ticks: ticks.length, reads: reads.length };
+    await expect.poll(() => ticks.length - before.ticks, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    expect(reads.length - before.reads).toBe(0);
+    expect(dialogs).toEqual(['beforeunload']);
+    await page.close();
+  });
+
   await check('R7', '沒有對外請求，頁面沒有非預期的錯誤', async () => {
     if (report.externalRequests.length) throw new Error(`external requests: ${report.externalRequests.join(', ')}`);
     if (report.pageProblems.length) throw new Error(`page problems: ${report.pageProblems.join(' | ')}`);

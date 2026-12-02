@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { useAdmin } from "../admin-context";
 import { adminFetch, displayError } from "../admin-api";
 import { HOUSE_TIME_ZONE, wallIn } from "../../../lib/zoned-time";
+import { TICK_EVERY_MS, useFilingTicker } from "./filing-ticker";
 import { LessonForm, type AddResult, type LessonRequest, type Scheduling } from "./lesson-form";
 import { addFailureOf, LESSON_FORM_WORDS } from "./lesson-form-checks";
 import { shortStamp, zoneMark, zoneName } from "./time-zone-names";
@@ -22,7 +23,8 @@ const copy = {
   en: {
     roomsLink: "Fixed rooms →",
     title: "Classrooms", intro: "Live state of today's one-to-one lessons. Recording and filing only count as done when the video service or P1 confirmed them.",
-    introRooms: "Live state of the fixed rooms' lessons and their recordings. Keep this page open after a recorded lesson: while it is open, the recording keeps going to Google Drive (every 15 seconds).",
+    introRooms: "Live state of the fixed rooms' lessons and their recordings. Keep this page open after a recorded lesson (another tab or window in front is fine): while it is open, the recording keeps going to Google Drive.",
+    filingOpen: (n: number) => `${n} lesson(s) still have a recording on its way to Google Drive. Keep this page open so the site keeps filing it (another tab or window in front is fine; just don't close this page).`,
     synthetic: "Synthetic mode: test data only, not connected to a video service or Google Drive.", ownerOnly: "Owner access is required.",
     refreshed: "Updated", tickFailed: "The server's periodic work did not run on the last refresh; the overview may lag.",
     groups: { ANOMALY: "Problems", LIVE: "In progress", WAITING: "Waiting to start", ENDED: "Ended" } as Record<string, string>,
@@ -54,7 +56,8 @@ const copy = {
   zhHant: {
     roomsLink: "固定教室 →",
     title: "教室總覽", intro: "今天各堂一對一課程的即時狀態。錄影與歸檔要有視訊服務或 P1 的確認才算完成。",
-    introRooms: "固定教室各堂課的即時狀態和錄影。有錄影的課結束後，請讓這一頁開著：開著的時候，錄影會繼續存進 Google 雲端硬碟（每 15 秒一次）。",
+    introRooms: "固定教室各堂課的即時狀態和錄影。有錄影的課結束後，請讓這一頁開著（可以切到別的分頁或視窗）：開著的時候，錄影會繼續存進 Google 雲端硬碟。",
+    filingOpen: (n: number) => `還有 ${n} 堂課的錄影還沒存進 Google 雲端硬碟。請讓這一頁開著，網站才會繼續存（可以切到別的分頁或視窗，但先別關掉這一頁）。`,
     synthetic: "合成模式：只有測試資料，沒有連到視訊服務或 Google Drive。", ownerOnly: "需要擁有者權限。",
     refreshed: "更新時間", tickFailed: "上一次更新時，伺服器排程沒有執行，總覽可能落後。",
     groups: { ANOMALY: "異常", LIVE: "進行中", WAITING: "等待開始", ENDED: "已結束" } as Record<string, string>,
@@ -86,7 +89,8 @@ const copy = {
   zhHans: {
     roomsLink: "固定教室 →",
     title: "教室总览", intro: "今天各堂一对一课程的实时状态。录像与归档要有视频服务或 P1 的确认才算完成。",
-    introRooms: "固定教室各堂课的实时状态和录像。有录像的课结束后，请让这一页开着：开着的时候，录像会继续存进 Google 云端硬盘（每 15 秒一次）。",
+    introRooms: "固定教室各堂课的实时状态和录像。有录像的课结束后，请让这一页开着（可以切到别的分页或窗口）：开着的时候，录像会继续存进 Google 云端硬盘。",
+    filingOpen: (n: number) => `还有 ${n} 堂课的录像还没存进 Google 云端硬盘。请让这一页开着，网站才会继续存（可以切到别的分页或窗口，但先别关掉这一页）。`,
     synthetic: "合成模式：只有测试数据，没有连接到视频服务或 Google Drive。", ownerOnly: "需要所有者权限。",
     refreshed: "更新时间", tickFailed: "上一次更新时，服务器的定时作业没有执行，总览可能滞后。",
     groups: { ANOMALY: "异常", LIVE: "进行中", WAITING: "等待开始", ENDED: "已结束" } as Record<string, string>,
@@ -155,7 +159,8 @@ export default function ClassroomsPage() {
   const stamp = (iso: string | null) => (iso ? `${shortStamp(Date.parse(iso), HOUSE, locale)} ${zoneMark(Date.parse(iso), HOUSE)}` : "—");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
-  const [tickFailed, setTickFailed] = useState(false);
+  // 2026-12-03: the ticks (and with them the recordings' way to Drive) go on while the page is hidden.
+  const { tick, filingOpen, tickFailed } = useFilingTicker({ every: null });
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const [checking, setChecking] = useState("");
   // Round 18d (the user: 「內容太亂了」): one-to-one lessons by default, a fixed room's lessons on demand; find by code.
@@ -174,21 +179,23 @@ export default function ClassroomsPage() {
 
   const refresh = useCallback(async () => {
     try {
-      await adminFetch("/api/admin/classrooms/tick", { method: "POST", body: "{}" }).then(() => setTickFailed(false), () => setTickFailed(true));
+      await tick();
       setOverview(await adminFetch<Overview>("/api/admin/classrooms"));
       setRefreshedAt(new Date().toISOString());
       setError("");
     } catch (failure) {
       setError(displayError(failure, locale));
     }
-  }, [locale]);
+  }, [locale, tick]);
 
+  // While the page is hidden (another tab or window in front) it still ticks, so recordings keep going
+  // to Drive; it reads the lessons again only while someone can see them.
   useEffect(() => {
     if (principal.role !== "owner") return;
     refresh();
-    const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 15_000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(); else void tick(); }, TICK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [principal.role, refresh]);
+  }, [principal.role, refresh, tick]);
 
   if (principal.role !== "owner") return <section className="admin-page"><p className="admin-alert">{text.ownerOnly}</p></section>;
 
@@ -338,6 +345,7 @@ export default function ClassroomsPage() {
       </header>
       {overview?.mode === "synthetic" && <p className="classroom-synthetic" role="note">{text.synthetic}</p>}
       {tickFailed && <p className="admin-alert" role="status">{text.tickFailed}</p>}
+      {filingOpen > 0 && <p className="admin-alert warning" role="status" data-filing-open={filingOpen}>{text.filingOpen(filingOpen)}</p>}
       {error && <p className="admin-alert" role="alert">{error}</p>}
 
       <div className="admin-toolbar classroom-lesson-filter" data-lesson-filter>

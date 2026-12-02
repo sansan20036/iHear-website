@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { expiryWords, spaceWords, type Words } from "./drive-words";
+
 // 2026-11-29 (「老師本人授權」): where the fixed rooms' recordings go. The owner connects her own
 // Google account here; the site makes the folder 「iHear 線上教室錄影」 in that account's My Drive
 // and files every recording into it (2026-12-01: the same account connecting again keeps that
@@ -14,6 +16,7 @@ type DriveCheck = {
   sharing: "private" | "people" | "blocked" | "unknown";
   problems: string[];
   sharedWith: number;
+  space?: { limit: number | null; usage: number } | null;
 };
 type DriveView = {
   state: "none" | "connected" | "removed";
@@ -41,6 +44,19 @@ const RETURNS: Record<string, string> = {
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("zh-TW", { hour12: false }) : "");
 
+// A warning in yellow, a problem in red, anything else as a plain line (2026-12-03).
+function Notice({ words, mark }: { words: Words | null; mark: string }) {
+  if (!words) return null;
+  const props = { [`data-drive-${mark}`]: words.level };
+  if (words.level === "ok") return <p {...props}>{words.text}</p>;
+  return <p role="alert" className={words.level === "warn" ? "admin-alert warning" : "admin-alert"} {...props}>{words.text}</p>;
+}
+
+// While the page stays open: the time the warnings count from moves every minute, and Google is
+// asked again every 10 minutes (the space left changes as recordings are filed).
+const CLOCK_MS = 60_000;
+const RECHECK_MS = 10 * 60_000;
+
 function checkWords(check: DriveCheck) {
   if (check.token === "refused") return { problem: true, text: "Google 的授權已經失效（到期或被取消）。錄影會先留在 Zoom 雲端，請按「重新連接」。" };
   if (check.token === "unreachable") return { problem: false, text: "現在連不到 Google，等一下再按「重新檢查」。" };
@@ -57,6 +73,7 @@ export function DriveCard() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [returned, setReturned] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   const read = useCallback(async (check: boolean) => {
     try {
@@ -81,6 +98,12 @@ export function DriveCard() {
       window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
     }
     void read(true);
+  }, [read]);
+
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    const recheck = setInterval(() => void read(true), RECHECK_MS);
+    return () => { clearInterval(clock); clearInterval(recheck); };
   }, [read]);
 
   async function post(action: "connect" | "disconnect") {
@@ -123,8 +146,10 @@ export function DriveCard() {
           </p>
           <p>連接時間：{when(view.grantedAt)}</p>
           {view.refreshExpiresAt && <p data-drive-expires>這次授權到 {when(view.refreshExpiresAt)} 為止（Google 的應用程式還在「測試」狀態時，授權只有 7 天）。到期前請按「重新連接」，並選同一個 Google 帳號：錄影會繼續放進同一個資料夾（把它搬進別的資料夾也一樣）。</p>}
+          <Notice words={expiryWords(view.refreshExpiresAt, now, (iso) => when(iso))} mark="expiry" />
           {!view.readable && <p role="alert" className="admin-error">網站讀不到保存的授權，請按「重新連接」。</p>}
           {words && <p role={words.problem ? "alert" : "status"} className={words.problem ? "admin-error" : undefined} data-drive-check={view.check?.sharing}>{words.text}</p>}
+          <Notice words={view.check?.token === "ok" ? spaceWords(view.check.space) : null} mark="space" />
           <p className="admin-toolbar">
             <button type="button" className="admin-button secondary" disabled={busy} onClick={() => void read(true)}>重新檢查</button>
             <button type="button" className="admin-button secondary" disabled={busy} onClick={() => void post("connect")}>重新連接</button>

@@ -144,6 +144,8 @@ describe("the site's own Drive grant (CLASSROOM_DRIVE_GRANT=site)", () => {
     const view = (await (await read(true)).json()).drive;
     expect(view).toMatchObject({ state: "connected", account: "teacher.drive@example.test", folderName: "iHear 線上教室錄影", readable: true, actor: OWNER, check: { token: "ok", folder: "ok", sharing: "private", problems: [] } });
     expect(view.folderUrl).toMatch(/^https:\/\/drive\.google\.com\/drive\/folders\/mock-file-\d+$/);
+    // 2026-12-03: the check also says how much room the account has (the stand-in: 15 GB, nothing filed yet).
+    expect(view.check.space).toEqual({ limit: 15 * 1024 ** 3, usage: 0 });
     // The stored fact holds the token sealed, never in the clear, and the owners' view never shows it.
     const stored = (await classroomStore().eventsFor([grant.DRIVE_GRANT_LESSON])).filter((event) => event.key === grant.DRIVE_GRANT_KEY);
     expect(stored).toHaveLength(1);

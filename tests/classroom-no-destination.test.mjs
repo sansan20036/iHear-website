@@ -150,7 +150,11 @@ describe("no recording destination (env-check --profile lessons)", () => {
     const file = { id: "SYN-FILE-ND2", recording_type: "shared_screen_with_speaker_view", file_extension: "MP4", file_type: "MP4", file_size: 1024, status: "completed", recording_start: "2026-11-20T10:56:00Z", recording_end: "2026-11-20T10:58:00Z", download_url: "https://example.invalid/synthetic/download" };
     expect((await zoom("session.recording_completed", lesson, { recording_files: [file] })).status).toBe(200);
     for (const task of afterResponse.splice(0)) await task();
-    expect((await tick()).status).toBe(200);
+    const waiting = await tick();
+    expect(waiting.status).toBe(200);
+    // 2026-12-03: a recording held at Zoom (Zoom recorded on its own) is not on its way to Drive, so the
+    // owners' pages do not ask anyone to keep them open for it.
+    expect(waiting.body.filingOpen).toBe(0);
     const record = await classroomStore().fileRecord("SYN-FILE-ND2");
     expect(record).toMatchObject({ lessonId: lesson.lessonId });
     expect(record.status).not.toBe("STORED");

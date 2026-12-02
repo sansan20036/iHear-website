@@ -92,6 +92,8 @@ describe("R-8: the overview's tick and the owner's changes have separate allowan
     const ticks = [];
     for (let n = 0; n < TICKS + 2; n += 1) ticks.push(await tick());
     expect(ticks.slice(0, TICKS).every(answer => answer.status === 200)).toBe(true);
+    // 2026-12-03: no recording on its way to Drive here.
+    expect(ticks[0].body.filingOpen).toBe(0);
     expect(ticks.slice(TICKS).map(answer => [answer.status, answer.body.code])).toEqual([[429, "RATE_LIMITED"], [429, "RATE_LIMITED"]]);
     const refused = ticks.at(-1);
     expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);

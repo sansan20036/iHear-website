@@ -314,6 +314,9 @@ export type DriveCheck = {
   sharing: "private" | "people" | "blocked" | "unknown";
   problems: string[];
   sharedWith: number;
+  // 2026-12-03: the account's storage as Google reports it (bytes; limit null = no fixed limit), so
+  // the owners' card can warn before a recording no longer fits. null: Google did not say.
+  space?: { limit: number | null; usage: number } | null;
 };
 export type DriveGrantView = {
   mode: "site";
@@ -365,20 +368,22 @@ export async function checkDriveGrant(store: ClassroomStore, { env = process.env
     return { token: (error as { code?: string })?.code === FAILURE.DRIVE_AUTH ? "refused" : "unreachable", folder: "unknown", sharing: "unknown", ...unknown };
   }
   const drive = createGoogleDrive({ accessToken, apiBase: driveGrantEndpoints(env).api, fetchImpl });
+  // The same question the filing asks before every upload (it refuses one that does not fit).
+  const space = await drive.quota().then((quota: { limit: number | null; usage: number }) => ({ limit: quota.limit, usage: quota.usage }), () => null);
   let folder;
   try {
     folder = await drive.getFile(grant.folderId);
   } catch {
-    return { token: "ok", folder: "unknown", sharing: "unknown", ...unknown };
+    return { token: "ok", folder: "unknown", sharing: "unknown", ...unknown, space };
   }
-  if (!folder || folder.trashed) return { token: "ok", folder: "missing", sharing: "unknown", ...unknown };
+  if (!folder || folder.trashed) return { token: "ok", folder: "missing", sharing: "unknown", ...unknown, space };
   try {
     const permissions = (await drive.permissions(grant.folderId)) as { role: string }[];
     const problems = drivePermissionProblems(permissions, domainsAllowed(env)) as string[];
     const sharedWith = permissions.filter((entry) => entry.role !== "owner").length;
-    return { token: "ok", folder: "ok", sharing: problems.length ? "blocked" : sharedWith ? "people" : "private", problems, sharedWith };
+    return { token: "ok", folder: "ok", sharing: problems.length ? "blocked" : sharedWith ? "people" : "private", problems, sharedWith, space };
   } catch {
-    return { token: "ok", folder: "ok", sharing: "unknown", ...unknown };
+    return { token: "ok", folder: "ok", sharing: "unknown", ...unknown, space };
   }
 }
 

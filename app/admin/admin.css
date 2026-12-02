@@ -11,6 +11,7 @@
 .admin-media-fields textarea { min-height:90px; width:100%; }
 .admin-media-draft small { display:block; margin:8px 0; }
 .admin-alert.success { background:#edf7ef; color:#225734; border-color:#c5dfcd; }
+.admin-alert.warning { background:#fff8e1; color:#6b4e00; border-color:#f0d98a; }
 .admin-media-file { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .admin-media-draft input[type=url],.admin-media-draft textarea { font:inherit; padding:10px; border:1px solid var(--admin-line); border-radius:8px; }
 @media(max-width:700px) { .admin-media-fields { grid-template-columns:1fr; } .admin-media-item { grid-template-columns:1fr; } }
