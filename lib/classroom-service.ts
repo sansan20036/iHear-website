@@ -16,6 +16,7 @@ import { displayNameOf, fixedRoomOf, hostRecordingOf, ROOM_RECORDING_HOST, roomR
 import type { ClassroomProvider } from "./classroom-provider";
 import type { ClassroomBlock, ClassroomBlockMember, ClassroomEvent, ClassroomLesson, ClassroomStore, OperationState, RecordingFile } from "./classroom-store";
 import { fixedRoomNoticeOnly, fixedRoomRecordingEnabled, sessionReportsEnabled, vendorDeletionEnabled } from "./classroom-switches";
+import { shareMarksOn } from "./classroom-share-marks";
 import { HOUSE_TIME_ZONE, LEGACY_LESSON_TIME_ZONE, parseClock, parseIsoDate, validTimeZone, wallIn, zonedInstant } from "./zoned-time";
 // @ts-ignore - the room channel's own code, plain JavaScript tested with node --test.
 import { anyOn, roomChannelSwitches } from "./room-channel/switches.mjs";
@@ -474,6 +475,8 @@ export async function joinClassroom({ store, provider, lessonId, key, sessionEma
       // offers (three switches, off unless set). The page asks the channel only when one is on, so
       // with all off it sends nothing it did not send before.
       ...(fixedRoomOf(events) && anyOn(roomChannelSwitches()) ? { roomChannel: roomChannelSwitches() } : {}),
+      // 2026-12-03: marks on a shared screen (Zoom's annotation), where the site offers them.
+      ...(shareMarksOn() ? { shareMarks: true } : {}),
       ...(lesson.blockId ? { block: { roomKind: lesson.roomKind, roomLabel: lesson.roomLabel, memberRole: member?.role ?? null } } : {}),
       // The token goes only to the media adapter. LCIC's address carries its own login.
       session: token.kind === "embed"

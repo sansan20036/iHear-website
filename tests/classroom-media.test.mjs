@@ -408,6 +408,17 @@ describe("reconnecting asks the join check again", () => {
     expect(await requestJoin("L-TEST", null, fetcher)).toEqual(answer("fresh.jwt.token"));
   });
 
+  // 2026-12-03: the site's offer of marks on a shared screen reaches the page (a real-site run found it
+  // dropped here: the toolbar never showed); only exactly true counts.
+  test("SM-2: the join answer's shareMarks reaches the page when it is true, and nothing else does", async () => {
+    const offered = vi.fn(async () => response(200, { ...answer("fresh.jwt.token"), shareMarks: true }));
+    expect(await requestJoin("L-TEST", null, offered)).toEqual({ ...answer("fresh.jwt.token"), shareMarks: true });
+    for (const value of ["true", 1, false, null]) {
+      const other = vi.fn(async () => response(200, { ...answer("fresh.jwt.token"), shareMarks: value }));
+      expect(await requestJoin("L-TEST", null, other), String(value)).toEqual(answer("fresh.jwt.token"));
+    }
+  });
+
   test("RC-4: a good answer that then fails to connect says so, and the next press asks for a new token again", async () => {
     const { joins, adapter } = roomAdapter({ fails: 1 });
     const ask = vi.fn(async () => answer(`token-${ask.mock.calls.length}`));
@@ -588,8 +599,10 @@ describe("the words a fixed room shows when the entry has ended", () => {
 
   test("FX-8: the page keeps a fixed room's recorded name from the join answer only, and hands it to the media adapter on entering and on every reconnect", async () => {
     const source = await readFile("app/classroom/[lessonId]/classroom-entry.tsx", "utf8");
-    expect(source).toContain("displayName: answer.fixedRoom === true && answer.displayName ? answer.displayName : null });");
+    expect(source).toContain("displayName: answer.fixedRoom === true && answer.displayName ? answer.displayName : null, shareMarks: answer.shareMarks === true });");
     expect(source.split("equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}),").length - 1).toBe(2);
+    // 2026-12-03: the offer of marks on a shared screen, handed over the same two ways.
+    expect(source.split("...(joined.shareMarks ? { shareMarks: true } : {}),").length - 1).toBe(2);
     const client = await readFile("lib/classroom-join-client.ts", "utf8");
     expect(client).toContain('...(data.fixedRoom === true && typeof data.displayName === "string" && data.displayName ? { displayName: data.displayName } : {}),');
   });

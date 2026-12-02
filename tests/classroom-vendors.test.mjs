@@ -555,6 +555,8 @@ describe("browser adapters", () => {
           replaceChildren(...nodes) { for (const child of element.children) child.parentNode = null; element.children = []; element.append(...nodes); },
           remove() { element.removed = true; if (element.parentNode) element.parentNode.children = element.parentNode.children.filter(child => child !== element); element.parentNode = null; },
           setAttribute(name, value) { element.attributes[name] = String(value); },
+          // 2026-12-03: as the DOM's: set ("") when force is true, removed when false.
+          toggleAttribute(name, force) { if (force) element.attributes[name] = ""; else delete element.attributes[name]; return Boolean(force); },
         };
         return element;
       },
@@ -565,7 +567,7 @@ describe("browser adapters", () => {
   // joins the audio unmuted although asked to mute (2026-11-20, "Turn on sound").
   // `sharePrivilege` (D-14, 2026-11-21): Zoom's SharePrivilege now (0 one at a time, 1 host only, 3
   // several); setSharePrivilege and setCanBoard change Zoom's answers after joining.
-  function fakeZoom({ joinError = null, videoError = null, shareError = null, canBoard = true, boardEnabled = true, boardError = null, boardViewError = null, presenter = null, sharingAtJoin = 0, videoHangs = 0, slowVideo = 0, audioHangs = 0, audioError = null, ignoresMute = false, slowJoin = false, failedJoins = 0, sessionId = "", chatAnswer = null, commandAnswer = null, others = [], sharePrivilege = 0, cloudStatus = null } = {}) {
+  function fakeZoom({ joinError = null, videoError = null, shareError = null, canBoard = true, boardEnabled = true, boardError = null, boardViewError = null, presenter = null, sharingAtJoin = 0, videoHangs = 0, slowVideo = 0, audioHangs = 0, audioError = null, ignoresMute = false, slowJoin = false, failedJoins = 0, sessionId = "", chatAnswer = null, commandAnswer = null, others = [], sharePrivilege = 0, cloudStatus = null, annotationError = null } = {}) {
     const calls = [];
     // Round 17: every video player handed out, to read the shape the page gives it.
     const players = [];
@@ -641,6 +643,15 @@ describe("browser adapters", () => {
       attachShareView: async (userId) => { calls.push(`shareView:${userId}`); return { nodeType: 1, tag: `shared:${userId}` }; },
       detachShareView: async (userId) => calls.push(`shareViewOff:${userId}`),
       getSharePrivilege: () => sharePrivilege,
+      // 2026-12-03: Zoom's annotation, as calls; `annotationError`: what startAnnotation rejects with.
+      startAnnotation: async () => { calls.push("marks:start"); if (annotationError) throw annotationError; },
+      stopAnnotation: async () => calls.push("marks:stop"),
+      changeAnnotationPrivilege: async (enable) => calls.push(`marks:privilege:${enable}`),
+      getAnnotationController: () => ({
+        setToolType: async (tool) => calls.push(`marks:tool:${tool}`), setToolColor: async (color) => calls.push(`marks:color:${color.toString(16)}`),
+        setToolWidth: async (width) => calls.push(`marks:width:${width}`), undo: async () => calls.push("marks:undo"), redo: async () => calls.push("marks:redo"),
+        clear: async (type) => calls.push(`marks:clear:${type}`),
+      }),
     };
     // Changed after joining by the reconnect tests (2026-11-18): setPresenter, setSharer, failViews, holdNextView.
     let viewFailures = 0, failingView = null, heldView = null;
@@ -707,12 +718,12 @@ describe("browser adapters", () => {
   const recorded = adapter => { const events = []; adapter.subscribe(event => events.push(event)); return events; };
   // The videos drawn, tile by tile (Classroom 2.0: each video sits in its person's tile).
   const drawn = videos => videos.children.flatMap(cell => cell.children.map(child => child.tag));
-  const joined = async (options, adapterOptions) => {
+  const joined = async (options, adapterOptions, join = zoomJoin) => {
     const zoom = fakeZoom(options), dom = fakeDom();
     const adapter = new ZoomVideoSdkMediaAdapter(async () => zoom.sdk, () => 1, adapterOptions);
     const events = recorded(adapter);
     adapter.mount(dom.root);
-    await adapter.join(zoomJoin);
+    await adapter.join(join);
     const [share, whiteboard, videos, ownShare] = dom.root.children;
     return { zoom, adapter, events, share, whiteboard, videos, ownShare };
   };
@@ -1475,6 +1486,74 @@ describe("browser adapters", () => {
     await adapter.setScreenShare(true);
     zoom.handlers.get("passively-stop-share")({});
     expect(events.at(-1)).toMatchObject({ type: "share", state: "none" });
+  });
+
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on a shared screen, Zoom's annotation.
+  const marksJoin = { ...zoomJoin, shareMarks: true };
+  const marksOf = events => events.filter(event => event.type === "marks").map(({ state, tool, problem }) => [state, tool ?? null, problem ?? null]);
+  test("MK-1: the sharer, with marks offered: sharing lets the others draw; drawing starts Zoom's annotation with the pen; every tool, colour, undo, redo and clear-all reach Zoom; the share's end ends the marks", async () => {
+    const { zoom, adapter, events, ownShare } = await joined({}, undefined, marksJoin);
+    expect(await adapter.setScreenShare(true)).toBe(true);
+    expect(zoom.calls).toContain("marks:privilege:true");
+    expect(await adapter.setMarking(true)).toBe(true);
+    expect(zoom.calls.filter(call => String(call).startsWith("marks:")).slice(-2)).toEqual(["marks:start", "marks:tool:1"]);
+    expect(ownShare.attributes["data-marking"]).toBe("");
+    expect(await adapter.setMarkTool("spotlight")).toBe(true);
+    expect(await adapter.setMarkTool("check")).toBe(true);
+    expect(await adapter.setMarkColor("red")).toBe(true);
+    expect(await adapter.setMarkColor("blue")).toBe(true);
+    expect([await adapter.undoMark(), await adapter.redoMark(), await adapter.clearMarks("all"), await adapter.clearMarks("mine")]).toEqual([true, true, true, true]);
+    expect(zoom.calls.filter(call => String(call).startsWith("marks:")).slice(3)).toEqual(["marks:tool:3", "marks:tool:26", "marks:color:ffff0000", "marks:color:ff0066ff", "marks:undo", "marks:redo", "marks:clear:2", "marks:clear:0"]);
+    expect(await adapter.setMarkTool("lasso")).toBe(false);
+    expect(await adapter.setScreenShare(false)).toBe(false);
+    expect(marksOf(events)).toEqual([["on", "pen", null], ["off", null, null]]);
+    expect(ownShare.attributes["data-marking"]).toBeUndefined();
+    expect(await adapter.undoMark()).toBe(false);
+  });
+
+  test("MK-2: a viewer draws on the share they see: Zoom's annotation is asked for; no spotlight and no clearing everyone's; the sharer taking the marks away, or the share ending, ends them", async () => {
+    const { zoom, adapter, events, share } = await joined({}, undefined, marksJoin);
+    zoom.handlers.get("active-share-change")({ state: "Active", userId: 2 }); await settle();
+    expect(await adapter.setMarking(true)).toBe(true);
+    expect(share.attributes["data-marking"]).toBe("");
+    expect(await adapter.setMarkTool("spotlight")).toBe(false);
+    expect(await adapter.clearMarks("all")).toBe(false);
+    expect(await adapter.clearMarks("mine")).toBe(true);
+    zoom.handlers.get("annotation-privilege-change")({ userId: 2, isAnnotationEnabled: false }); await settle();
+    expect(zoom.calls).toContain("marks:stop");
+    expect(marksOf(events)).toEqual([["on", "pen", null], ["off", null, null]]);
+    expect(await adapter.setMarking(true)).toBe(true);
+    zoom.handlers.get("active-share-change")({ state: "Inactive", userId: 2 }); await settle();
+    expect(marksOf(events).at(-1)).toEqual(["off", null, null]);
+    expect(share.attributes["data-marking"]).toBeUndefined();
+  });
+
+  test("MK-3: a viewer's request reaches the sharer's page, which starts Zoom's annotation (that is what lets them draw), keeping its own tool the pointer; nothing when it does not share", async () => {
+    const { zoom, adapter, events } = await joined({}, undefined, marksJoin);
+    zoom.handlers.get("annotation-viewer-draw-request")({ userId: 2 }); await settle();
+    expect(zoom.calls.filter(call => String(call).startsWith("marks:"))).toEqual([]);
+    await adapter.setScreenShare(true);
+    zoom.handlers.get("annotation-viewer-draw-request")({ userId: 2 }); await settle();
+    expect(zoom.calls.filter(call => String(call).startsWith("marks:"))).toEqual(["marks:privilege:true", "marks:start", "marks:tool:0"]);
+    expect(marksOf(events)).toEqual([["on", "pointer", null]]);
+    zoom.handlers.get("annotation-viewer-draw-request")({ userId: 3 }); await settle();
+    expect(zoom.calls.filter(call => call === "marks:start")).toHaveLength(1);
+  });
+
+  test("MK-4: not offered by the site, nothing of it: no privilege on sharing, a start is refused and said; offered, a start with no share or one Zoom refuses is said too, and nothing is on", async () => {
+    const off = await joined();
+    await off.adapter.setScreenShare(true);
+    off.zoom.handlers.get("annotation-viewer-draw-request")({ userId: 2 }); await settle();
+    expect(await off.adapter.setMarking(true)).toBe(false);
+    expect(off.zoom.calls.filter(call => String(call).startsWith("marks:"))).toEqual([]);
+    expect(marksOf(off.events)).toEqual([["off", null, "refused"]]);
+    const idle = await joined({}, undefined, marksJoin);
+    expect(await idle.adapter.setMarking(true)).toBe(false);
+    expect(await idle.adapter.setMarkTool("pen")).toBe(false);
+    const refused = await joined({ annotationError: new Error("annotation not allowed") }, undefined, marksJoin);
+    await refused.adapter.setScreenShare(true);
+    expect(await refused.adapter.setMarking(true)).toBe(false);
+    expect(marksOf(refused.events)).toEqual([["off", null, "refused"]]);
   });
 
   test("Zoom materials: the other person's share is shown while it runs, including one already running at entry", async () => {

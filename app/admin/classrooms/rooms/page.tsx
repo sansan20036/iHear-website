@@ -91,7 +91,9 @@ const ERRORS: Record<string, string> = {
   RECORDING_NOT_AVAILABLE: "這個網站目前沒有開啟固定教室的錄影。",
   RECORDING_MAY_BE_ON: "這間教室可能正在錄影：請先結束這次上課，再關閉錄影。",
   ROOM_DISABLED: "這間教室停用中，不能讓人進來。要使用請先重新啟用。",
-  LESSON_IN_PROGRESS: "這間教室正在上課：請先結束這次上課，再停用。",
+  LESSON_IN_PROGRESS: "這間教室正在上課：請先結束這次上課，再停用或刪除。",
+  // 2026-12-03: a room is deleted once its last recording is in Drive.
+  RECORDING_NOT_FILED: "這間教室上一次上課的錄影還在存進 Google 雲端硬碟：等卡片上顯示「已存檔」後再刪除。",
   NOT_SENT: "無法連線到伺服器，沒有送出任何變更。請確認網路後再試一次。",
   OUTCOME_UNKNOWN: "沒有收到伺服器的結果（連線中斷、逾時或伺服器錯誤）。伺服器可能已經改了其中一部分：請看下面每間教室的狀態。系統不會自己再送一次。",
   CHECK_FAILED: "無法連線到伺服器，還不能確認每間教室的狀態。請確認網路後再按一次「重新確認狀態」。",
@@ -145,6 +147,11 @@ function unknownOutcome(action: string, input: Record<string, unknown>, before: 
     return is > was
       ? "小老師連結已經更換，但新的連結沒有送到這個頁面；舊的小老師連結已經不能用。請再按一次「更換小老師連結」，取得新的連結。"
       : "沒有收到伺服器的結果。目前看來小老師連結沒有更換（或伺服器還在處理）：請稍等一下再看一次。";
+  }
+  // 2026-12-03: a room deleted is no longer read back.
+  if (action === "delete") {
+    const label = before?.find((room) => room.id === input.room)?.label ?? "";
+    return now.some((room) => room.id === input.room) ? ERRORS.SINGLE_UNKNOWN : `教室「${label}」已經刪除。`;
   }
   if (action === "add_member") {
     const listed = now.find((room) => room.id === input.room)?.members?.some((member) => member.code === String(input.code ?? "").trim());
@@ -574,6 +581,9 @@ export default function FixedRoomsPage() {
             {room.disabled
               ? <button type="button" disabled={busy} onClick={() => void act("enable", { room: room.id }, `重新啟用「${room.label}」？原本的連結會再次可以申請進入。`)}>重新啟用</button>
               : <button type="button" disabled={busy} onClick={() => void act("disable", { room: room.id }, `停用「${room.label}」？停用後拿連結的人不能申請進入，正在等待的申請會結束，也不能讓人進來。連結不會改變，重新啟用後原本的連結可以再用。正在上課的教室不能停用：請先結束這次上課。`)}>停用這間教室</button>}
+            {/* 2026-12-03 (the iHear teacher): delete a room. Refused on the server while a lesson is open
+                or its last recording is not in Drive yet. */}
+            <button type="button" data-room-delete disabled={busy || Boolean(room.lesson)} onClick={() => void act("delete", { room: room.id }, `刪除「${room.label}」？刪除後這間教室會從清單消失，學生連結和小老師連結都立刻不能再用，而且不能復原。已經存進 Google 雲端硬碟的錄影不會被刪除。這個名稱之後可以再用來建立新教室（會是新的連結）。`)}>刪除這間教室</button>
           </p>
           {/* The room's settings (the user, 2026-11-24): one-to-one or a group, how many it holds and how
               long a lesson lasts. The capacity counts for the next person let in; the length, from the

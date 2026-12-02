@@ -229,7 +229,16 @@ export function requestState(room: FixedRoom, request: RoomRequest, now: number)
   return now - request.at < REQUEST_TTL_MS ? "waiting" : "expired";
 }
 
-const definitions = async (store: ClassroomStore) => serverFacts(await store.eventsFor([REGISTRY]), "server.room_defined");
+// 2026-12-03 (the iHear teacher asked for a delete button): a room deleted is one fact in the registry;
+// every list, every look-up and every door then passes it by. Its own facts and lessons stay.
+const ROOM_DELETED = "server.room_deleted";
+async function registry(store: ClassroomStore) {
+  const facts = await store.eventsFor([REGISTRY]);
+  const deleted = new Set(serverFacts(facts, ROOM_DELETED).map((event) => String(event.roomId)));
+  const defined = serverFacts(facts, "server.room_defined");
+  return { live: defined.filter((event) => !deleted.has(String(event.roomId))), all: defined };
+}
+const definitions = async (store: ClassroomStore) => (await registry(store)).live;
 export async function readRoom(store: ClassroomStore, roomId: unknown): Promise<FixedRoom | null> {
   if (typeof roomId !== "string" || !ROOM_ID.test(roomId)) return null;
   const definition = (await definitions(store)).find((event) => event.roomId === roomId);
@@ -370,7 +379,12 @@ async function createRoom({ store, label, entry, actor, now }: { store: Classroo
   if (entry !== undefined && !ROOM_ENTRIES.includes(entry as RoomEntry)) return refused(400, "INVALID_ENTRY", `Use one of: ${ROOM_ENTRIES.join(", ")}`);
   const clean = String(label ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
   if (!ROOM_LABEL.test(clean)) return refused(400, "INVALID_LABEL", "Use English letters and digits (spaces, . and ' too), at most 40, no - or _");
-  if ((await definitions(store)).some((event) => String(event.label).toLowerCase() === clean.toLowerCase())) return refused(409, "LABEL_TAKEN", "A room with this name exists");
+  const { live, all } = await registry(store);
+  if (live.some((event) => String(event.label).toLowerCase() === clean.toLowerCase())) return refused(409, "LABEL_TAKEN", "A room with this name exists");
+  // A name of deleted rooms only is free again (2026-12-03): the new definition's key counts them, so
+  // two rooms of the same name still never both exist.
+  const before = all.filter((event) => String(event.label).toLowerCase() === clean.toLowerCase()).length;
+  const nameKey = `server.room_defined:${clean.toLowerCase()}${before ? `:${before + 1}` : ""}`;
   const roomId = `FR-${randomUUID().replace(/-/g, "")}`;
   const key = randomBytes(32).toString("base64url");
   const tutorKey = randomBytes(32).toString("base64url");
@@ -378,7 +392,7 @@ async function createRoom({ store, label, entry, actor, now }: { store: Classroo
   // is written only when the definition was new (round 9: a request that lost the race for the name
   // left a link of a room that never existed).
   const made = await store.transaction(async (tx) => {
-    if (!(await tx.insertEvent({ source: "server", type: "server.room_defined", lessonId: REGISTRY, roomId, label: clean, actor, occurredAt: now, receivedAt: now, key: `server.room_defined:${clean.toLowerCase()}` }))) return false;
+    if (!(await tx.insertEvent({ source: "server", type: "server.room_defined", lessonId: REGISTRY, roomId, label: clean, actor, occurredAt: now, receivedAt: now, key: nameKey }))) return false;
     // Round 18: a room made "direct" starts with that setting (the other settings are the defaults).
     if (entry === "direct" && !(await tx.insertEvent({ source: "server", type: "server.room_settings", lessonId: roomId, roomId, ...DEFAULT_SETTINGS, entry: "direct", seq: 1, actor, occurredAt: now, receivedAt: now, key: `server.room_settings:${roomId}:1` }))) return false;
     if (!(await tx.insertEvent({ source: "server", type: "server.room_link", lessonId: roomId, roomId, generation: 1, keyHash: hashKey(key), actor, occurredAt: now, receivedAt: now, key: `server.room_link:${roomId}:1` }))) return false;
@@ -717,6 +731,36 @@ async function setInUse({ store, room, inUse, actor, now }: { store: ClassroomSt
   return { status: 200, body: { ok: true, inUse } };
 }
 
+// A room deleted (the iHear teacher asked, 2026-12-03): gone from the list, its links let nobody in
+// (its door finds no room), its name free for a new room. Refused while its last lesson is not ended
+// (also one past its time: ending it is what stops a recording and ends the Zoom session), and while
+// that lesson's recording is still on its way to Drive. Nothing is erased: the room's facts and its
+// lessons stay, recordings in Drive stay, a recording's file name still says the room's name. A
+// lesson opened at the very moment of the deletion is ended right after it, as the owner's end does.
+async function deleteRoom({ store, provider, drive, room, actor, now }: { store: ClassroomStore; provider: ClassroomProvider; drive: ClassroomDrive; room: FixedRoom; actor: string; now: number }) {
+  const last = room.lessons.at(-1);
+  if (last && !last.ended) {
+    if (now < last.endsAt) return refused(409, "LESSON_IN_PROGRESS", "A lesson is open in this room: end it first, then delete the room");
+    // Past its time but not ended yet (the site's tick ends such a lesson; the page shows no lesson and
+    // no end button): ended here first, as the tick would.
+    const ended = await endLesson({ store, provider, drive, room, actor: "server:time-limit", now, timeUp: true });
+    if (ended.status !== 200) return refused(409, "LESSON_IN_PROGRESS", "A lesson is open in this room: end it first, then delete the room");
+  }
+  if (last && fixedRoomRecordingEnabled()) {
+    const row = await store.lesson(last.classLessonId);
+    const facts = row ? await store.eventsFor([row.id]) : [];
+    const recording = row ? recordingStateOf(deriveLesson(forRules(row, facts), facts, now), false).state : "NONE";
+    if (recording === "RECORDING" || recording === "PROCESSING") return refused(409, "RECORDING_NOT_FILED", "This room's last recording is still on its way to Google Drive: delete the room once it is filed");
+  }
+  const made = await remember(store, [{ source: "server", type: ROOM_DELETED, lessonId: REGISTRY, roomId: room.id, label: room.label, actor, occurredAt: now, receivedAt: now, key: `${ROOM_DELETED}:${room.id}` }]);
+  if (!made) return refused(404, "NO_SUCH_ROOM", "No such room");
+  const definition = (await registry(store)).all.find((event) => event.roomId === room.id);
+  const after = definition ? roomFrom(definition, await store.eventsFor([room.id])) : null;
+  const opened = after?.lessons.at(-1);
+  if (after && opened && !opened.ended) await endLesson({ store, provider, drive, room: after, actor, now }).catch(() => undefined);
+  return { status: 200, body: { ok: true, deleted: room.id, label: room.label } };
+}
+
 // Gate B (round 10, 2026-11-22): the room's list of students, policy neutral and off. A student on
 // the list has their code (the one their recording consent is kept under) and the first name the
 // list gives; their own pass (option A) is made here, shown once and kept as its hash only, as a
@@ -781,7 +825,7 @@ async function removeMember({ store, room, code, actor, now }: { store: Classroo
   return { status: 200, body: { ok: true, removedMember: member.code } };
 }
 
-export const FIXED_ROOM_ACTIONS = ["create", "replace_link", "replace_tutor_link", "admit", "decline", "remove", "end_lesson", "extend_lesson", "set_settings", "set_recording", "disable", "enable", "add_member", "reissue_pass", "remove_member"] as const;
+export const FIXED_ROOM_ACTIONS = ["create", "replace_link", "replace_tutor_link", "admit", "decline", "remove", "end_lesson", "extend_lesson", "set_settings", "set_recording", "disable", "enable", "delete", "add_member", "reissue_pass", "remove_member"] as const;
 export type FixedRoomAction = (typeof FIXED_ROOM_ACTIONS)[number];
 // The list's actions exist only while the site may record fixed rooms; otherwise they are unknown, as
 // before Gate B (round 10 review).
@@ -808,6 +852,7 @@ export async function manageFixedRoom({ store, provider, drive, principal, actio
   if (action === "set_settings") return setSettings({ store, room, input, actor, now });
   if (action === "set_recording") return setRecording({ store, room, on: input.on, actor, now });
   if (action === "disable" || action === "enable") return setInUse({ store, room, inUse: action === "enable", actor, now });
+  if (action === "delete") return deleteRoom({ store, provider, drive, room, actor, now });
   if (action === "add_member") return addMember({ store, room, code: input.code, name: input.name, actor, now });
   if (action === "reissue_pass") return reissuePass({ store, room, code: input.code, actor, now });
   if (action === "remove_member") return removeMember({ store, room, code: input.code, actor, now });

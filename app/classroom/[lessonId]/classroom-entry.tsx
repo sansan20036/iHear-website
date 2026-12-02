@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 
 import { appendChat, CHAT_MAX_LENGTH, chatTextOf, type ChatLine, type RaisedHand } from "../../../lib/classroom-chat";
 import {
-  createMediaAdapter, FIXED_ROOM_SCENARIOS, hostReportFor, MAX_REMOTE_VIDEOS, MediaAdapterUnavailableError, SYNTHETIC_SCENARIOS, SyntheticMediaAdapter,
+  createMediaAdapter, FIXED_ROOM_SCENARIOS, hostReportFor, MARK_COLORS, MAX_REMOTE_VIDEOS, MediaAdapterUnavailableError, SYNTHETIC_SCENARIOS, SyntheticMediaAdapter,
+  type MarkColor, type MarkTool,
   ZOOM_WHITEBOARD_ACCOUNT_DISABLE, ZOOM_WHITEBOARD_HOST_PRIVILEGE_REQUIRED, ZOOM_WHITEBOARD_SCREEN_SHARE_CONFLICT, ZOOM_WHITEBOARD_UNSUPPORTED,
   type ClassroomMediaAdapter, type ConnectionState, type DeviceKind, type DeviceProblem, type DeviceState, type MediaEvent, type MediaSystemCheck, type RoomPerson, type SoundProblem, type SoundState, type SyntheticScenario,
 } from "../../../lib/classroom-media";
@@ -91,7 +92,7 @@ type Phase = "ready" | "joining" | "joined" | "blocked" | "left";
 // fixedRoom: a fixed room's lesson (round 3): no host. Everyone gets the same teaching tools as far
 // as Zoom allows an ordinary participant (D-14, 2026-11-21); chat and raised hands stay off.
 // displayName: a fixed room's recorded first name, which Zoom shows (the user, 2026-11-24); null elsewhere.
-type Joined = { provider: string; lesson: { code: string; startsAt: string; endsAt: string }; role: "tutor" | "student"; participantCode: string; sessionReports: boolean; fixedRoom: boolean; roomHost: boolean; displayName: string | null; roomChannel: boolean };
+type Joined = { provider: string; lesson: { code: string; startsAt: string; endsAt: string }; role: "tutor" | "student"; participantCode: string; sessionReports: boolean; fixedRoom: boolean; roomHost: boolean; displayName: string | null; roomChannel: boolean; shareMarks: boolean };
 // room (2026-11-29): a fixed room that records with a notice, and whether a room host stopped it.
 type Recording = { decided: boolean; allowed: boolean; status: string; basis: string; room?: { on: boolean; hostStopped: boolean } };
 const roomRecordingOf = (data: { roomRecording?: { on?: unknown; hostStopped?: unknown } } | null | undefined) =>
@@ -105,6 +106,8 @@ type Media = {
   remote: { present: boolean; camera: boolean; microphone: boolean; seen: boolean; others?: number; waiting?: number };
   share: "none" | "sending" | "receiving";
   whiteboard: "none" | "presenting" | "viewing";
+  // 2026-12-03: this page draws marks on the shared screen now (Zoom's annotation).
+  marks: "off" | "on";
   // 2026-11-29: Zoom's own word on the session's cloud recording (null: not said, as with the stand-in).
   cloudRecording?: "recording" | "paused" | "stopped" | null;
   // Whether this page hears the room (2026-11-20), and why "Turn on sound" did not work.
@@ -114,7 +117,13 @@ type Media = {
 // The one side panel: chat, the participants, or the lesson's details (Classroom 2.0).
 type Panel = "none" | "chat" | "people" | "info";
 
-const initialMedia = (): Media => ({ available: true, connection: "idle", devices: { camera: "off", microphone: "off" }, deviceProblems: {}, remote: { present: false, camera: false, microphone: false, seen: false }, share: "none", whiteboard: "none", sound: "off" });
+// 2026-12-03: the mark tools beside a shared screen, in Zoom's order, each with a small sign (its
+// words are its label and tooltip); the spotlight is the sharer's only. The colours as the page shows them.
+const MARK_TOOL_ORDER: MarkTool[] = ["pointer", "pen", "highlighter", "vanishing", "arrow", "rectangle", "ellipse", "check", "cross", "star", "question", "spotlight", "eraser"];
+const MARK_SIGNS: Record<MarkTool, string> = { pointer: "↖", pen: "✎", highlighter: "▍", vanishing: "〰", arrow: "↗", rectangle: "▭", ellipse: "◯", check: "✓", cross: "✗", star: "★", question: "?", spotlight: "◎", eraser: "⌫" };
+const MARK_SWATCHES: Record<MarkColor, string> = { red: "#ff0000", blue: "#0066ff", green: "#00a651", yellow: "#ffd400", black: "#000000" };
+
+const initialMedia = (): Media => ({ available: true, connection: "idle", devices: { camera: "off", microphone: "off" }, deviceProblems: {}, remote: { present: false, camera: false, microphone: false, seen: false }, share: "none", whiteboard: "none", marks: "off", sound: "off" });
 
 // The personal key from the address: behind # (#k=…), or the older ?k=. It is taken out of the
 // address bar at once (replacing the history entry, so none keeps it): not left in the history,
@@ -268,7 +277,10 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // The vendor's own check of this browser, and a problem starting the materials or whiteboard.
   const [sdkCheck, setSdkCheck] = useState<MediaSystemCheck | null>(null);
   // "boardView": the other person opened a whiteboard this page could not show (2026-11-18).
-  const [toolProblem, setToolProblem] = useState<"" | "share" | "board" | "boardView">("");
+  const [toolProblem, setToolProblem] = useState<"" | "share" | "board" | "boardView" | "marks">("");
+  // 2026-12-03: the mark tool and colour in hand (marks on the shared screen).
+  const [markTool, setMarkTool] = useState<MarkTool>("pen");
+  const [markColor, setMarkColor] = useState<MarkColor>("red");
   // Zoom's numeric error code for the whiteboard problem now shown, if Zoom gave one (2026-11-18).
   const [boardCode, setBoardCode] = useState<number | null>(null);
   // D-14 (2026-11-21), fixed rooms: what Zoom lets this person start now (the adapter's "tools").
@@ -488,7 +500,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
       session.current = answer.session;
       setJoined({ provider: answer.provider, lesson: answer.lesson, role: answer.role, participantCode: answer.participantCode, sessionReports: answer.sessionReports === true, fixedRoom: answer.fixedRoom === true, roomHost: answer.fixedRoom === true && answer.roomHost === true,
         roomChannel: answer.fixedRoom === true && !!answer.roomChannel && (answer.roomChannel.board || answer.roomChannel.chat || answer.roomChannel.turn),
-        displayName: answer.fixedRoom === true && answer.displayName ? answer.displayName : null });
+        displayName: answer.fixedRoom === true && answer.displayName ? answer.displayName : null, shareMarks: answer.shareMarks === true });
       setRecording(null);
       setMedia(initialMedia());
       setPhase("joined");
@@ -604,6 +616,11 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
         setMedia((state) => ({ ...state, remote: { present: event.present, camera: event.camera, microphone: event.microphone, seen: state.remote.seen || event.present, others: event.others, waiting: event.videosWaiting } }));
       } else if (event.type === "share") {
         setMedia((state) => ({ ...state, share: event.state }));
+      } else if (event.type === "marks") {
+        // 2026-12-03: marks end with their share; a start Zoom did not allow is said.
+        setMedia((state) => ({ ...state, marks: event.state }));
+        if (event.tool) setMarkTool(event.tool);
+        if (event.problem) setToolProblem("marks");
       } else if (event.type === "whiteboard") {
         setMedia((state) => ({ ...state, whiteboard: event.state }));
         // A board that did not start, or that the other person opened and this page could not show,
@@ -643,7 +660,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     if (session.current) {
       current.join({
         sessionToken: session.current.token ?? "", sessionName: session.current.sessionName, embedUrl: session.current.embedUrl,
-        lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}),
+        lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}), ...(joined.shareMarks ? { shareMarks: true } : {}),
       }).catch((error: unknown) => {
         // A vendor that cannot load (the Zoom package before the trial) says "not connected".
         if (error instanceof MediaAdapterUnavailableError) setMedia((state) => ({ ...state, available: false }));
@@ -1021,6 +1038,27 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     if (on && !started) setToolProblem("board");
   }
 
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on the shared screen, Zoom's
+  // annotation, where the site offers them. Drawing starts with the pen in the colour in hand; the
+  // reading zoom goes back to fit, so the marks land where they are drawn.
+  async function toggleMarks() {
+    const current = adapter.current;
+    if (!current?.setMarking) return;
+    setToolProblem("");
+    const on = media.marks !== "on";
+    if (on) setShareZoom(1);
+    const done = await current.setMarking(on).catch(() => false);
+    if (on && done && current.setMarkColor) await current.setMarkColor(markColor).catch(() => false);
+  }
+
+  async function pickMarkTool(tool: MarkTool) {
+    if (await adapter.current?.setMarkTool?.(tool).catch(() => false)) setMarkTool(tool);
+  }
+
+  async function pickMarkColor(color: MarkColor) {
+    if (await adapter.current?.setMarkColor?.(color).catch(() => false)) setMarkColor(color);
+  }
+
   // The side panel (Classroom 2.0): a toolbar button opens its panel or closes it again; closing
   // gives the focus back to the button that opened it.
   function togglePanel(next: Exclude<Panel, "none">, opener?: HTMLElement | null) {
@@ -1101,7 +1139,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
     setRejoining(true);
     setRejoinProblem("");
     const result = await rejoinRoom(current, () => requestJoin(lessonId, joinKey), {
-      lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}),
+      lessonCode: joined.lesson.code, participantCode: joined.participantCode, role: joined.role, equalTools: joined.fixedRoom, ...(joined.displayName ? { displayName: joined.displayName } : {}), ...(joined.roomHost ? { zoomHost: true } : {}), ...(joined.shareMarks ? { shareMarks: true } : {}),
     });
     setRejoining(false);
     // Left (or entered anew) meanwhile: this answer belongs to a room that is gone.
@@ -1119,7 +1157,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // The enlarged material can be moved by dragging it (asked for after the real test of
   // 2026-11-19; before, only the scroll bars moved it). Only while enlarged, and only with a mouse
   // or pen: a finger already scrolls it.
-  const draggable = phase === "joined" && media.share === "receiving" && shareZoom > 1;
+  // Never while drawing marks (2026-12-03): a drag there is a pen stroke.
+  const draggable = phase === "joined" && media.share === "receiving" && shareZoom > 1 && media.marks !== "on";
   useEffect(() => {
     const area = draggable ? stageBox.current?.querySelector<HTMLElement>(".classroom-zoom-share") : null;
     if (!area) return;
@@ -1338,6 +1377,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // Someone else's screen on this page (2026-11-19): the material comes first (the videos go to a
   // narrow column) and can be enlarged, scrolled, or shown full screen.
   const reading = !boardOnStage && mode === "share" && media.share === "receiving";
+  // 2026-12-03: the mark tools, where the site offers them, while a share is shown or sent here.
+  const marksShown = joined?.shareMarks === true && !lcic && !boardOnStage && mode === "share" && media.share !== "none";
   // The room's own board is on the stage the way Zoom's was (the material first).
   const shownMode = boardOnStage ? "board" : mode;
   // Round 18h (the user, 2026-11-28: 「說話的人優先」): on a phone the row beside a board or a share shows
@@ -1502,7 +1543,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
             const help = text.deviceHelp[kind][media.devices[kind]];
             return help ? <p key={kind} className="classroom-room-problem" role="alert">{help}</p> : null;
           })}
-          {toolProblem && <p className="classroom-room-problem" role="alert" data-board-code={toolProblem === "share" ? undefined : boardCode ?? undefined}>{toolProblem === "share" ? v.shareFailed : boardProblemText(v, toolProblem, boardCode, joined.fixedRoom)}</p>}
+          {toolProblem && <p className="classroom-room-problem" role="alert" data-board-code={toolProblem === "share" || toolProblem === "marks" ? undefined : boardCode ?? undefined}>{toolProblem === "share" ? v.shareFailed : toolProblem === "marks" ? v.marks.refused : boardProblemText(v, toolProblem, boardCode, joined.fixedRoom)}</p>}
           {recordProblem && <p className="classroom-room-problem" role="alert" data-record-problem>{recordProblem}</p>}
           {handProblem && <p className="classroom-room-problem" role="alert">{text.handFailed}</p>}
           {elsewhere > 0 && <p className="classroom-room-problem" role="alert" data-elsewhere={elsewhere}>{text.elsewhere}</p>}
@@ -1521,7 +1562,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                     <RoomIcon name="whiteboard" /><span>{v.roomBoardHideHere}</span>
                   </button>
                 )}
-                {reading && (
+                {reading && media.marks !== "on" && (
                   <div className="room2-zoom" role="group" aria-label={text.zoomLevel(Math.round(shareZoom * 100))} data-share-zoom-level={Math.round(shareZoom * 100)}>
                     <button type="button" className="room2-stage-tool" aria-label={text.zoomOut} disabled={shareZoom <= SHARE_ZOOMS[0]} onClick={() => setShareZoom((value) => stepZoom(value, -1))}>−</button>
                     <button type="button" className="room2-stage-tool room2-zoom-fit" aria-pressed={shareZoom === 1} onClick={() => setShareZoom(1)}>
@@ -1551,6 +1592,37 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 Zoom whiteboard started (or watched) in a container that got its size only afterwards sent
                 its first picture and nothing more, to the other pages and the recording alike. */}
             <div className={`classroom-vendor-stage ${provider}`} ref={vendorStage} data-provider={provider} {...(boardOnStage ? { "data-covered": "" } : {})} />
+            {/* 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on the shared screen, a
+                column of tools on the stage's left while a share is shown or sent. */}
+            {marksShown && (
+              <div className="room2-annot" role="toolbar" aria-orientation="vertical" aria-label={v.marks.bar} data-marks={media.marks}>
+                <button type="button" className="room2-annot-btn room2-annot-toggle" data-mark-toggle aria-pressed={media.marks === "on"} onClick={() => void toggleMarks()}>
+                  <span aria-hidden="true">{media.marks === "on" ? "✕" : "✎"}</span><span>{media.marks === "on" ? v.marks.stop : v.marks.start}</span>
+                </button>
+                {media.marks === "on" && (
+                  <>
+                    {MARK_TOOL_ORDER.filter((tool) => tool !== "spotlight" || media.share === "sending").map((tool) => (
+                      <button key={tool} type="button" className="room2-annot-btn" data-mark-tool={tool} aria-pressed={markTool === tool} aria-label={v.marks.tools[tool]} title={v.marks.tools[tool]} onClick={() => void pickMarkTool(tool)}>
+                        <span aria-hidden="true">{MARK_SIGNS[tool]}</span>
+                      </button>
+                    ))}
+                    <span className="room2-annot-gap" aria-hidden="true" />
+                    {(Object.keys(MARK_COLORS) as MarkColor[]).map((color) => (
+                      <button key={color} type="button" className="room2-annot-btn room2-annot-color" data-mark-color={color} aria-pressed={markColor === color} aria-label={v.marks.colors[color]} title={v.marks.colors[color]} onClick={() => void pickMarkColor(color)}>
+                        <span aria-hidden="true" className="room2-annot-swatch" style={{ background: MARK_SWATCHES[color] }} />
+                      </button>
+                    ))}
+                    <span className="room2-annot-gap" aria-hidden="true" />
+                    <button type="button" className="room2-annot-btn" data-mark-undo aria-label={v.marks.undo} title={v.marks.undo} onClick={() => void adapter.current?.undoMark?.()}><span aria-hidden="true">↶</span></button>
+                    <button type="button" className="room2-annot-btn" data-mark-redo aria-label={v.marks.redo} title={v.marks.redo} onClick={() => void adapter.current?.redoMark?.()}><span aria-hidden="true">↷</span></button>
+                    <button type="button" className="room2-annot-btn" data-mark-clear="mine" aria-label={v.marks.clearMine} title={v.marks.clearMine} onClick={() => void adapter.current?.clearMarks?.("mine")}><span aria-hidden="true">🗑</span></button>
+                    {media.share === "sending" && (
+                      <button type="button" className="room2-annot-btn" data-mark-clear="all" aria-label={v.marks.clearAll} title={v.marks.clearAll} onClick={() => void adapter.current?.clearMarks?.("all")}><span aria-hidden="true">🗑✱</span></button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             {simulator && mode === "share" && <p className="room2-simulated">{text.simulatedShare}</p>}
             {reading && device !== "desktop" && <p className="room2-reading-tip">{text.readingTip}</p>}
             {simulator && mode === "board" && <p className="room2-simulated">{text.simulatedBoard}</p>}

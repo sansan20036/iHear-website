@@ -482,3 +482,27 @@ body:has(.classroom-room) > :is(.site-theme-trigger, .ihear-layout-trigger, .ihe
 .room2-video-check-bar button { min-height: 36px; padding: 4px 10px; border: 1px solid rgba(255, 255, 255, .5); border-radius: 8px; background: rgba(255, 255, 255, .12); color: #fff; font: inherit; cursor: pointer; }
 .room2-video-check p, .room2-video-check ol { margin: 6px 0 0; padding-left: 18px; word-break: break-word; }
 .room2-video-check p { padding-left: 0; }
+
+/* 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on the shared screen. Zoom draws its
+   marks in a layer over the shared picture, which needs a relatively placed box around the picture and
+   no padding or border on it (Zoom's annotation guide). The tools sit on the stage's left, two to a row
+   (three on a short screen) so the whole set fits beside the picture. */
+.room2 .classroom-zoom-share, .room2 .classroom-zoom-own-share { position: relative; }
+.room2 .classroom-zoom-share video-player, .room2 .classroom-zoom-share canvas, .room2 .classroom-zoom-own-share video, .room2 .classroom-zoom-own-share canvas { padding: 0; border: 0; }
+/* While the sharer draws, their own picture is shown large enough to draw on. */
+.room2 .classroom-zoom-own-share[data-marking] video, .room2 .classroom-zoom-own-share[data-marking] canvas { width: 100%; opacity: 1; }
+.room2-annot { position: absolute; left: 18px; top: 64px; z-index: 5; display: grid; grid-template-columns: repeat(2, 36px); justify-items: center; gap: 3px; max-height: calc(100% - 80px); overflow-y: auto; padding: 6px; border-radius: 14px; background: rgba(16, 22, 40, .92); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.room2-annot[data-marks="off"] { grid-template-columns: auto; }
+.room2-annot-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #e8ecf6; font: 600 17px/1 system-ui, sans-serif; cursor: pointer; }
+.room2-annot-btn:hover { background: rgba(255, 255, 255, .12); }
+.room2-annot-btn[aria-pressed="true"] { background: #2d6cdf; color: #fff; }
+.room2-annot-btn:focus-visible { outline: 2px solid #9cc2ff; outline-offset: 1px; }
+.room2-annot-toggle { grid-column: 1 / -1; width: auto; min-width: 56px; height: auto; min-height: 44px; padding: 4px 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 16px; }
+.room2-annot-toggle span:last-child { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.room2-annot-swatch { display: block; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .85); }
+.room2-annot-color[aria-pressed="true"] { background: rgba(255, 255, 255, .22); }
+.room2-annot-gap { grid-column: 1 / -1; display: block; width: 100%; height: 1px; margin: 2px 0; background: rgba(255, 255, 255, .25); }
+@media (max-height: 760px) {
+  .room2-annot { grid-template-columns: repeat(3, 32px); top: 56px; }
+  .room2-annot-btn { width: 32px; height: 32px; font-size: 15px; }
+}

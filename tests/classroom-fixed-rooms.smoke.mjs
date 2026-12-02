@@ -23,6 +23,8 @@ console.log(`room channel switches: board ${ROOM_BOARD_ON ? 'on' : 'off'}, chat 
 Object.assign(process.env, {
   CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-rooms-webhook-local-only',
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-rooms-token-local-only', VERCEL_ENV: '', CLASSROOM_MULTI_RECORDING: '', CLASSROOM_FIXED_ROOMS: 'on', CLASSROOM_FIXED_ROOM_RECORDING: '',
+  // 2026-12-03: marks on a shared screen offered (R3c); the production site leaves this unset for now.
+  CLASSROOM_SHARE_MARKS: 'on',
 });
 const server = await startAcademyServer({ port: 3266, secret, owners: [owner], name: 'classroom-rooms' });
 const { origin, directory } = server;
@@ -39,8 +41,11 @@ const context = options => localContext(browser, origin, { external: report.exte
 let cuttingAnswers = false;
 // Round 18l: R2 types a Chinese name on purpose, which the door refuses (400) while it is tried.
 let refusingName = false;
+// 2026-12-03: R11 opens a deleted room's link on purpose, whose door finds no room (404).
+let openingDeleted = false;
 const expectedRefusal = text => /Failed to load resource: the server responded with a status of (403|409|410)/.test(text)
   || (refusingName && /Failed to load resource: the server responded with a status of 400/.test(text))
+  || (openingDeleted && /Failed to load resource: the server responded with a status of 404/.test(text))
   || (cuttingAnswers && /net::ERR_CONNECTION_FAILED/.test(text));
 // The Drive card (2026-11-29) asks its API on every load of the owner's page; a site without the site's
 // own Drive grant (CLASSROOM_DRIVE_GRANT=site; this one files locally) answers 404 and the card stays
@@ -258,6 +263,56 @@ try {
     await expect(kyle.getByRole('button', { name: /放下|請出|結束|移除/ })).toHaveCount(0);
   });
 
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen): this run offers marks (CLASSROOM_SHARE_MARKS).
+  // The test classroom plays the states only; Zoom's own drawing needs a real-Zoom sitting.
+  await check('R3c', '分享畫面旁的畫記工具列：沒有分享時不出現；自己分享時有「畫記」，按下後有畫筆、螢光筆、形狀、印章、聚光燈、顏色、復原、重做和清除全部；看別人分享時沒有聚光燈和清除全部；結束畫記或分享結束，工具就收起來', async () => {
+    const shareButton = kyle.locator('[data-tool="share"]');
+    const bar = kyle.locator('.room2-annot');
+    const toggle = bar.locator('[data-mark-toggle]');
+    await expect(bar).toHaveCount(0);
+    await shareButton.click();
+    await expect(shareButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar).toBeVisible();
+    await expect(toggle).toContainText('畫記');
+    await expect(bar.locator('[data-mark-tool]')).toHaveCount(0);
+    await toggle.click();
+    await expect(bar).toHaveAttribute('data-marks', 'on');
+    await expect(toggle).toContainText('結束畫記');
+    await expect(bar.locator('[data-mark-tool="pen"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar.locator('[data-mark-color="red"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar.locator('[data-mark-tool]')).toHaveCount(13);
+    await expect(bar.locator('[data-mark-tool="spotlight"]')).toHaveAttribute('aria-label', '聚光燈');
+    await bar.locator('[data-mark-tool="highlighter"]').click();
+    await expect(bar.locator('[data-mark-tool="highlighter"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar.locator('[data-mark-tool="pen"]')).toHaveAttribute('aria-pressed', 'false');
+    await bar.locator('[data-mark-color="blue"]').click();
+    await expect(bar.locator('[data-mark-color="blue"]')).toHaveAttribute('aria-pressed', 'true');
+    for (const name of ['復原', '重做', '清除我的記號', '清除全部記號']) await expect(bar.getByRole('button', { name })).toBeVisible();
+    await shot(kyle, 'r3c-marks-sharing');
+    await toggle.click();
+    await expect(bar).toHaveAttribute('data-marks', 'off');
+    await expect(bar.locator('[data-mark-tool]')).toHaveCount(0);
+    await toggle.click();
+    await expect(bar).toHaveAttribute('data-marks', 'on');
+    await shareButton.click();
+    await expect(shareButton).toHaveAttribute('aria-pressed', 'false');
+    await expect(bar).toHaveCount(0);
+    const panel = kyle.locator('details.classroom-room-simulator');
+    await panel.locator('summary').click();
+    const play = name => panel.getByRole('button', { name, exact: true }).click();
+    await play('對方分享畫面');
+    await expect(bar).toBeVisible();
+    await toggle.click();
+    await expect(bar).toHaveAttribute('data-marks', 'on');
+    await expect(bar.locator('[data-mark-tool]')).toHaveCount(12);
+    await expect(bar.locator('[data-mark-tool="spotlight"], [data-mark-clear="all"]')).toHaveCount(0);
+    await expect(bar.getByRole('button', { name: '清除我的記號' })).toBeVisible();
+    await shot(kyle, 'r3c-marks-viewing');
+    await play('對方停止分享');
+    await expect(bar).toHaveCount(0);
+    await panel.locator('summary').click();
+  });
+
   await check('R4', '另一個人輸入同一個名字：只是另一位等待中的人（老師看到 kyle B），被婉拒後看到說明，進不了教室', async () => {
     const other = watch(await (await context({})).newPage(), 'student-impostor');
     await other.goto(link);
@@ -353,7 +408,7 @@ try {
   // Round 7 (2026-11-21): a room taken out of use and back (lib/classroom-fixed-rooms.ts setInUse).
   await check('R6b', '停用與重新啟用：上課中不能停用（先結束這次上課）；結束時教室裡的 Ann 看到「老師已結束這次上課」（不是「這堂課已經取消」）；停用後拿連結的人看到「這間教室目前停用」，等待中的申請結束；重新啟用後同一個連結可以申請，舊的申請不會回來', async () => {
     await roomCard().getByRole('button', { name: '停用這間教室' }).click();
-    await expect(admin.getByText('這間教室正在上課：請先結束這次上課，再停用。')).toBeVisible();
+    await expect(admin.getByText('這間教室正在上課：請先結束這次上課，再停用或刪除。')).toBeVisible();
     await expect(roomCard()).toHaveAttribute('data-room-in-use', 'yes');
     await roomCard().getByRole('button', { name: '結束這次上課' }).click();
     await expect(roomCard().getByRole('button', { name: '結束這次上課' })).toHaveCount(0);
@@ -555,6 +610,43 @@ try {
     await expect(admin.getByLabel('貼上個人課程連結')).toBeVisible();
     await expect(admin.locator('.classroom-mine')).toHaveCount(0);
     await shot(admin, 'r10-one-to-one-put-away');
+  });
+
+  // 2026-12-03 (the iHear teacher asked for a delete button).
+  await check('R11', '刪除教室：按「刪除這間教室」並確認後，卡片從清單消失；這間的連結打開只看到「找不到這間教室」；同一個名稱可以再建立一間新的', async () => {
+    await admin.goto(`${origin}/admin/classrooms/rooms`);
+    await admin.getByLabel('教室名稱（例如 Room 1）').fill('Room Gone');
+    await admin.getByRole('button', { name: '建立教室' }).click();
+    const gone = (await admin.locator('[data-room-link] code').innerText()).trim();
+    await admin.getByRole('button', { name: '我已經記下連結' }).click();
+    const card = admin.locator('[data-room="Room Gone"]');
+    await expect(card.locator('[data-room-delete]')).toBeEnabled();
+    const asked = [];
+    admin.once('dialog', dialog => asked.push(dialog.message()));
+    await card.getByRole('button', { name: '刪除這間教室' }).click();
+    await expect(card).toHaveCount(0);
+    expect(asked.join('')).toContain('刪除「Room Gone」？');
+    expect(asked.join('')).toContain('已經存進 Google 雲端硬碟的錄影不會被刪除');
+    await admin.reload();
+    await expect(admin.locator('[data-room="Room 1"]')).toBeVisible();
+    await expect(admin.locator('[data-room="Room Gone"]')).toHaveCount(0);
+    const visitor = watch(await (await context({})).newPage(), 'deleted-room visitor');
+    openingDeleted = true;
+    try {
+      await visitor.goto(gone);
+      await expect(visitor.getByText('找不到這間教室。請確認你用的是老師給你的完整連結。')).toBeVisible();
+      await shot(visitor, 'r11-deleted-room-door');
+    } finally {
+      openingDeleted = false;
+      await visitor.close();
+    }
+    await admin.getByLabel('教室名稱（例如 Room 1）').fill('Room Gone');
+    await admin.getByRole('button', { name: '建立教室' }).click();
+    const again = (await admin.locator('[data-room-link] code').innerText()).trim();
+    expect(new URL(again).pathname).not.toBe(new URL(gone).pathname);
+    await admin.getByRole('button', { name: '我已經記下連結' }).click();
+    await expect(admin.locator('[data-room="Room Gone"]')).toHaveCount(1);
+    await shot(admin, 'r11-deleted-and-made-again');
   });
 
   await check('R7', '沒有對外請求，頁面沒有非預期的錯誤', async () => {

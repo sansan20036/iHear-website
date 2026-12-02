@@ -49,6 +49,9 @@ export type MediaEvent =
   | { type: "remote"; present: boolean; camera: boolean; microphone: boolean; userKey: string | null; at: number; others?: number; videosShown?: number; videosWaiting?: number }
   // Materials and the whiteboard: what this page is showing or sending right now.
   | { type: "share"; state: "none" | "sending" | "receiving"; at: number }
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen): whether this page draws marks on the
+  // shared screen now (Zoom's annotation). "refused": a start the vendor did not allow.
+  | { type: "marks"; state: "off" | "on"; tool?: MarkTool; problem?: "refused"; at: number }
   // A whiteboard that did not start on this page ("start"), or that the other person opened and this
   // page could not show ("view"): told, never swallowed, with Zoom's numeric error code when there is
   // one (8000–8006 for the whiteboard). Nothing else of Zoom's answer is kept (2026-11-18).
@@ -127,7 +130,21 @@ export type MediaJoin = {
   // recorded it when they were let in (e.g. "Kyle B"), shown in Zoom in place of the code. Only the
   // server's answer sets it; a one-to-one lesson or a block has none, and shows the code as before.
   displayName?: string;
+  // 2026-12-03: the site offers marks on a shared screen (CLASSROOM_SHARE_MARKS): a page that shares
+  // lets the others draw on it, and anyone looking at a share may draw.
+  shareMarks?: boolean;
 };
+
+// Marks on a shared screen (2026-12-03): the tools offered, by Zoom's numbers (AnnotationToolType,
+// Video SDK 2.2.0+). "pointer" draws nothing (Zoom's None); the spotlight is the sharer's only.
+export const MARK_TOOLS = {
+  pointer: 0, pen: 1, highlighter: 2, spotlight: 3, arrow: 4, eraser: 7, rectangle: 14, ellipse: 18,
+  check: 26, cross: 27, star: 31, question: 33, vanishing: 36,
+} as const;
+export type MarkTool = keyof typeof MARK_TOOLS;
+// The colours offered, as Zoom takes them (a number; its default black is 0xff000000).
+export const MARK_COLORS = { red: 0xffff0000, blue: 0xff0066ff, green: 0xff00a651, yellow: 0xffffd400, black: 0xff000000 } as const;
+export type MarkColor = keyof typeof MARK_COLORS;
 
 export interface ClassroomMediaAdapter {
   readonly provider: MediaProviderName;
@@ -157,6 +174,14 @@ export interface ClassroomMediaAdapter {
   nudgeRoom?(): Promise<boolean>;
   setWhiteboard?(on: boolean): Promise<boolean>;
   exportWhiteboard?(name: string): Promise<void>;
+  // 2026-12-03: marks on the shared screen this page shows or sends. True when done.
+  setMarking?(on: boolean): Promise<boolean>;
+  setMarkTool?(tool: MarkTool): Promise<boolean>;
+  setMarkColor?(color: MarkColor): Promise<boolean>;
+  undoMark?(): Promise<boolean>;
+  redoMark?(): Promise<boolean>;
+  // "mine": this page's own marks; "all": everyone's (the sharer only, as Zoom allows).
+  clearMarks?(which: "mine" | "all"): Promise<boolean>;
   // A chat line to everyone in the room; true once it was sent. A student raises or lowers their
   // own hand; the tutor lowers a student's (by the id a "hands" event gave). Nothing is saved.
   sendChat?(text: string): Promise<boolean>;
@@ -288,6 +313,10 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
   private participantCode = "";
   private sharing: "none" | "sending" | "receiving" = "none";
   private board: "none" | "presenting" | "viewing" = "none";
+  // 2026-12-03: marks on the played share, as a state only (nothing is drawn): offered by the site,
+  // and this page drawing now.
+  private marksOffered = false;
+  private marking = false;
   private group = false;
   private tiles: MediaTiles | null = null;
   private peopleKey = "[]";
@@ -335,6 +364,7 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
     this.participantCode = input.participantCode;
     this.equalTools = input.equalTools === true;
     this.zoomHost = input.zoomHost === true;
+    this.marksOffered = input.shareMarks === true;
     // Joining again (after a failure) starts with the camera and microphone off, as Zoom's does: its
     // old client is released first and a new one joins (ZoomVideoSdkMediaAdapter.teardown). A
     // blocked device stays blocked.
@@ -622,9 +652,27 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
   private setShare(state: "none" | "sending" | "receiving") {
     if (this.sharing === state) return;
     this.sharing = state;
+    // Marks belong to one share: they end with it, as Zoom's do.
+    if (this.marking) { this.marking = false; this.emit({ type: "marks", state: "off", at: this.now() }); }
     this.reportTools();
     this.emit({ type: "share", state, at: this.now() });
   }
+
+  // 2026-12-03: marks on the played share, states only: on while a share is shown or sent and the
+  // site offers them; the tools answer yes; nothing is drawn or sent.
+  async setMarking(on: boolean) {
+    if (on && (!this.marksOffered || this.sharing === "none" || this.connection !== "connected")) {
+      this.emit({ type: "marks", state: this.marking ? "on" : "off", problem: "refused", at: this.now() });
+      return false;
+    }
+    if (this.marking !== on) { this.marking = on; this.emit({ type: "marks", state: on ? "on" : "off", ...(on ? { tool: "pen" as const } : {}), at: this.now() }); }
+    return true;
+  }
+  async setMarkTool(tool: MarkTool) { return this.marking && tool in MARK_TOOLS && (tool !== "spotlight" || this.sharing === "sending"); }
+  async setMarkColor(color: MarkColor) { return this.marking && color in MARK_COLORS; }
+  async undoMark() { return this.marking; }
+  async redoMark() { return this.marking; }
+  async clearMarks(which: "mine" | "all") { return this.marking && (which === "mine" || this.sharing === "sending"); }
 
   private setBoard(state: "none" | "presenting" | "viewing") {
     if (this.board === state) return;
@@ -686,6 +734,18 @@ export type ZoomStream = {
   detachShareView(userId: number): Promise<unknown>;
   // SDK 2.6.0 SharePrivilege: who may share now (see ZOOM_SHARE_* below); read in fixed rooms (D-14).
   getSharePrivilege?(): number;
+  // 2026-12-03 (SDK 2.2.0+): marks on a shared screen, Zoom's annotation. A viewer's start asks the
+  // sharer, whose page must start it too ("annotation-viewer-draw-request").
+  startAnnotation?(): Promise<unknown>;
+  stopAnnotation?(): Promise<unknown>;
+  changeAnnotationPrivilege?(enable: boolean): Promise<unknown>;
+  getAnnotationController?(): ZoomAnnotationController;
+};
+// Zoom's annotation controller as far as this page uses it: tool, colour and width by Zoom's numbers,
+// undo, redo, and clear (0 mine, 1 the viewers', 2 everyone's).
+export type ZoomAnnotationController = {
+  setToolType(tool: number): unknown; setToolColor(color: number): unknown; setToolWidth(width: number): unknown;
+  undo(): unknown; redo(): unknown; clear(type: number): unknown;
 };
 export type ZoomWhiteboard = {
   isWhiteboardEnabled(): boolean;
@@ -881,6 +941,10 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
   private soundBlockedNow = false;
   private sharing: "none" | "sending" | "receiving" = "none";
   private sharer: number | null = null;
+  // 2026-12-03: marks on a shared screen (Zoom's annotation): offered by the site (MediaJoin.shareMarks),
+  // and this page drawing now. They belong to one share and end with it.
+  private marksOffered = false;
+  private marking = false;
   private board: "none" | "presenting" | "viewing" = "none";
   // Whose whiteboard this page views, or is starting to view (2026-11-18).
   private viewedPresenter: number | null = null;
@@ -1042,6 +1106,7 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
     if (attempt !== this.attempt) return;
     this.role = input.role;
     this.equalTools = input.equalTools === true;
+    this.marksOffered = input.shareMarks === true;
     this.boardAllowed = null;
     this.setConnection("connecting");
     let client: ZoomClient | null = null;
@@ -1117,6 +1182,14 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       listen("active-share-change", (payload) => void this.remoteShare(payload as { state?: string; userId?: number }).finally(() => this.shareKeysChanged()));
       // The browser's own "stop sharing" button.
       listen("passively-stop-share", () => this.endOwnShare());
+      // 2026-12-03: someone looking at this page's share asks to draw on it; the site offers marks, so
+      // this page (the sharer) starts Zoom's annotation, which is what lets them (Zoom's documented step).
+      listen("annotation-viewer-draw-request", () => void this.allowViewerMarks());
+      // The sharer took the others' marks away: this page stops drawing on that share.
+      listen("annotation-privilege-change", (payload) => {
+        const said = payload as { isAnnotationEnabled?: boolean };
+        if (said?.isAnnotationEnabled === false && this.marking && this.sharing === "receiving") void this.setMarking(false);
+      });
       listen("peer-whiteboard-state-change", (payload) => void this.remoteBoard(payload as { action?: string; userId?: number }));
       // Zoom's own reports on this page's camera and microphone. They settle a press even when the
       // call that started it never answers (seen when a device was pressed the moment both had
@@ -1548,7 +1621,88 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       return false;
     }
     this.setShare("sending");
+    // 2026-12-03: with marks offered, the others may draw on this share (Zoom's annotation privilege).
+    if (this.marksOffered && stream.changeAnnotationPrivilege) await stream.changeAnnotationPrivilege(true).catch(() => undefined);
     return true;
+  }
+
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on the share this page shows or
+  // sends, by Zoom's annotation (SDK 2.2.0+). On: Zoom's startAnnotation (a viewer's asks the sharer,
+  // whose page allows it: allowViewerMarks); the pen is taken at once. Off: stopAnnotation. Only while
+  // a share is shown or sent and the site offers marks; a refusal is told, never swallowed.
+  async setMarking(on: boolean) {
+    const stream = this.stream;
+    if (!on) {
+      if (this.marking && stream?.stopAnnotation) await stream.stopAnnotation().catch(() => undefined);
+      this.setMarks(false);
+      return true;
+    }
+    if (this.marking) return true;
+    if (!stream?.startAnnotation || !this.marksOffered || this.sharing === "none") return this.marksRefused();
+    try {
+      await stream.startAnnotation();
+    } catch {
+      return this.marksRefused();
+    }
+    this.setMarks(true, "pen");
+    await this.setMarkTool("pen");
+    return true;
+  }
+
+  async setMarkTool(tool: MarkTool) {
+    if (!(tool in MARK_TOOLS) || (tool === "spotlight" && this.sharing !== "sending")) return false;
+    return this.marksDo((controller) => controller.setToolType(MARK_TOOLS[tool]));
+  }
+
+  async setMarkColor(color: MarkColor) {
+    if (!(color in MARK_COLORS)) return false;
+    return this.marksDo((controller) => controller.setToolColor(MARK_COLORS[color]));
+  }
+
+  async undoMark() { return this.marksDo((controller) => controller.undo()); }
+  async redoMark() { return this.marksDo((controller) => controller.redo()); }
+
+  // Zoom lets a viewer clear their own marks only; the sharer, everyone's.
+  async clearMarks(which: "mine" | "all") {
+    if (which === "all" && this.sharing !== "sending") return false;
+    return this.marksDo((controller) => controller.clear(which === "all" ? 2 : 0));
+  }
+
+  private async marksDo(step: (controller: ZoomAnnotationController) => unknown) {
+    const controller = this.marking ? this.stream?.getAnnotationController?.() : undefined;
+    if (!controller) return false;
+    try {
+      await step(controller);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // The sharer's page lets a viewer draw: Zoom's annotation started here too (the sharer's own tool
+  // stays the pointer, so nothing is drawn by this page until its person picks a pen).
+  private async allowViewerMarks() {
+    const stream = this.stream;
+    if (!this.marksOffered || this.sharing !== "sending" || this.marking || !stream?.startAnnotation) return;
+    try {
+      await stream.startAnnotation();
+    } catch {
+      return;
+    }
+    this.setMarks(true, "pointer");
+    await this.setMarkTool("pointer");
+  }
+
+  private setMarks(on: boolean, tool?: MarkTool) {
+    if (this.marking === on) return;
+    this.marking = on;
+    if (this.stage) { this.stage.share.toggleAttribute("data-marking", on && this.sharing === "receiving"); this.stage.ownShare.toggleAttribute("data-marking", on && this.sharing === "sending"); }
+    this.emit({ type: "marks", state: on ? "on" : "off", ...(on && tool ? { tool } : {}), at: this.now() });
+  }
+
+  private marksRefused() {
+    this.emit({ type: "marks", state: this.marking ? "on" : "off", problem: "refused", at: this.now() });
+    return false;
   }
 
   // Zoom's whiteboard: in a lesson the host (the tutor's token) starts it; the other person sees it
@@ -2232,6 +2386,8 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
 
   private setShare(state: "none" | "sending" | "receiving") {
     if (this.sharing === state) return;
+    // 2026-12-03: marks belong to one share and end with it (Zoom starts them again per share).
+    this.setMarks(false);
     this.sharing = state;
     this.reportTools();
     this.emit({ type: "share", state, at: this.now() });

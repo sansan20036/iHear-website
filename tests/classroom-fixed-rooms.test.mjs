@@ -278,6 +278,25 @@ describe("fixed classroom links", () => {
     expect((await join(lessonId, kyle.body.ticket)).body.roomChannel).toBeUndefined();
   });
 
+  // 2026-12-03 (the user: Zoom's tools beside a shared screen).
+  test("SM-1: the join answer offers marks on a shared screen only while the site's switch is exactly on", async () => {
+    const r = await room();
+    const kyle = await ask(r, "Kyle");
+    await manage("admit", { room: r.id, request: kyle.body.requestId });
+    const lessonId = (await status(r, kyle)).body.lessonId;
+    try {
+      expect((await join(lessonId, kyle.body.ticket)).body.shareMarks).toBeUndefined();
+      vi.stubEnv("CLASSROOM_SHARE_MARKS", "on");
+      expect((await join(lessonId, kyle.body.ticket)).body.shareMarks).toBe(true);
+      for (const value of ["On", "true", "1", "off"]) {
+        vi.stubEnv("CLASSROOM_SHARE_MARKS", value);
+        expect((await join(lessonId, kyle.body.ticket)).body.shareMarks, value).toBeUndefined();
+      }
+    } finally {
+      vi.stubEnv("CLASSROOM_SHARE_MARKS", "");
+    }
+  });
+
   test("FR-5: rooms are apart, and a typed name takes nobody's place: another room's ticket or key gets nothing; the same name again is a new person waiting (\"Kyle B\" for the teacher, never in the answer)", async () => {
     const a = await room(), b = await room();
     const kyle = await ask(a, "Kyle");
@@ -784,6 +803,51 @@ describe("recording in a fixed room", () => {
     expect((await manage("enable", { room: `FR-${"0".repeat(32)}` })).body.code).toBe("NO_SUCH_ROOM");
   });
 
+  // 2026-12-03 (the iHear teacher asked for a delete button).
+  test("FR-DEL1: only an owner deletes a room, never while its lesson is open; deleted, it is gone from the list, its links and old requests find nothing, every action says no such room, its facts stay, and its name can make a new room with new links", async () => {
+    const r = await room();
+    const asked = await ask(r, "Dee");
+    expect((await manage("admit", { room: r.id, request: asked.body.requestId })).status).toBe(200);
+    expect((await manage("delete", { room: r.id }, { principal: { email: "staff@example.test", owner: false } })).body.code).toBe("OWNER_REQUIRED");
+    expect((await manage("delete", { room: r.id })).body.code).toBe("LESSON_IN_PROGRESS");
+    expect(await view(r)).toBeTruthy();
+    expect((await manage("end_lesson", { room: r.id }, { now: START + MIN })).status).toBe(200);
+    const deleted = await manage("delete", { room: r.id }, { now: START + 2 * MIN });
+    expect(deleted.body).toEqual({ ok: true, deleted: r.id, label: r.label });
+    const later = START + 3 * MIN;
+    expect(await view(r, later)).toBeUndefined();
+    expect((await rooms.roomDoorInfo({ store, roomId: r.id, key: r.key })).status).toBe(404);
+    expect((await ask(r, "Eve", { now: later })).body.code).toBe("NOT_FOUND");
+    expect((await status(r, asked, later)).status).toBe(404);
+    for (const action of ["delete", "enable", "replace_link", "end_lesson", "set_settings"]) expect((await manage(action, { room: r.id }, { now: later })).body.code, action).toBe("NO_SUCH_ROOM");
+    expect((await store.eventsFor([r.id])).some(event => event.type === "server.room_lesson_ended")).toBe(true);
+    const again = await room(r.label);
+    expect(again.id).not.toBe(r.id);
+    expect(again.key).not.toBe(r.key);
+    expect((await ask(again, "Fay", { now: later })).status).toBe(200);
+    expect((await ask(r, "Fay", { now: later })).body.code).toBe("NOT_FOUND");
+    expect((await manage("create", { label: r.label.toLowerCase() })).body.code).toBe("LABEL_TAKEN");
+    expect((await manage("delete", { room: again.id }, { now: later })).status).toBe(200);
+    const third = await room(r.label);
+    expect([r.id, again.id]).not.toContain(third.id);
+    expect((await rooms.fixedRoomsView({ store, now: later })).filter(entry => entry.label === r.label).map(entry => entry.id)).toEqual([third.id]);
+  });
+
+  test("FR-DEL2: a lesson past its time but not ended yet is ended first (its Zoom session too), then the room is deleted; the time limit's round passes a deleted room by", async () => {
+    const r = await room();
+    const asked = await ask(r, "Gus");
+    expect((await manage("admit", { room: r.id, request: asked.body.requestId })).status).toBe(200);
+    const { lessonId } = (await status(r, asked)).body;
+    const past = START + 3 * 60 * MIN;
+    expect((await view(r, past)).lesson).toBeNull();
+    expect((await manage("delete", { room: r.id }, { now: past })).status).toBe(200);
+    const events = await store.eventsFor([r.id]);
+    expect(events.find(event => event.type === "server.room_lesson_ended" && event.classLessonId === lessonId)).toMatchObject({ reason: "time_up" });
+    expect((await store.eventsFor([lessonId])).some(event => event.type === "server.lesson_time_up")).toBe(true);
+    const { ended } = await rooms.endLessonsPastTime({ store, provider, drive, now: past + MIN });
+    expect(ended).not.toContain(lessonId);
+  });
+
   // Round 8 (2026-11-21): two owners pressing at the same moment, made so: both read before either
   // writes (tests/helpers/read-before-write.mjs). Before, nothing tested this path on its own: the
   // PostgreSQL case only hoped two calls would overlap, and on 11/21 they did not.
@@ -1045,7 +1109,7 @@ describe("recording in a fixed room", () => {
     // With Gate B closed the list's actions are unknown, as before round 10 (review finding 6).
     const unknown = await manage("add_member", { room: closed.id, code: "ST-closed", name: "Ann" });
     expect(unknown.body.code).toBe("INVALID_ACTION");
-    expect(unknown.body.error).toBe("Use one of: create, replace_link, replace_tutor_link, admit, decline, remove, end_lesson, extend_lesson, set_settings, set_recording, disable, enable");
+    expect(unknown.body.error).toBe("Use one of: create, replace_link, replace_tutor_link, admit, decline, remove, end_lesson, extend_lesson, set_settings, set_recording, disable, enable, delete");
     expect((await askWithPass(closed, "a".repeat(43))).status).toBe(404);
     // A pass sent with the room's current link is ignored: the request is what it was before Gate B.
     expect((await rooms.requestEntry({ store, roomId: closed.id, key: closed.key, name: "Ann", pass: "a".repeat(43), now: START })).body).toMatchObject({ ok: true, name: "Ann" });
@@ -1577,6 +1641,41 @@ describe("recording in a fixed room with a notice (2026-11-29)", () => {
     expect((await fake.listNames(folder)).sort()).toEqual([`${base}_第1段.mp4`, `${base}_第2段.mp4`]);
     events = await store.eventsFor([lessonId]);
     expect((await card(46)).now).toMatchObject({ state: "STORED", files: 2, stored: 2 });
+  });
+
+  // 2026-12-03: a room whose last recording is still on its way to Drive is not deleted.
+  test("FN-DEL: a recorded room is not deleted while recording, nor while its recording is processed or filed; once it is in Drive it is, and the file stays where it was", async () => {
+    const { r, lessonId, idOf } = await noticeRoom(["Ann", "Kyle"]);
+    const first = await zoomSession(lessonId, 1, 1, ["Ann", "Kyle"], idOf);
+    for (const at of [2, 3]) await tick(lessonId, at);
+    expect(of("start", lessonId)).toEqual([first]);
+    const remove = at => rooms.manageFixedRoom({ store, provider: zoom, drive, principal: OWNER, action: "delete", input: { room: r.id }, now: START + at * MIN });
+    expect((await remove(4)).body.code).toBe("LESSON_IN_PROGRESS");
+    expect((await rooms.manageFixedRoom({ store, provider: zoom, drive, principal: OWNER, action: "end_lesson", input: { room: r.id }, now: START + 10 * MIN })).status).toBe(200);
+    await tick(lessonId, 11);
+    expect((await view(r, START + 12 * MIN)).recording.now.state).toBe("PROCESSING");
+    expect((await remove(12)).body.code).toBe("RECORDING_NOT_FILED");
+    const id = `FNDEL-${made}-A`;
+    await store.transaction(tx => storeEvent(tx, {
+      source: "zoom_api", type: "session.recording_completed", lessonId, provider: "synthetic", providerSessionId: first, sessionName: roomNameOf(lessonId, 0),
+      occurredAt: START + 20 * MIN, receivedAt: START + 20 * MIN, key: `session.recording_completed:${id}`,
+      files: [{ providerFileId: id, kind: "composite", extension: "mp4", size: 1000, status: "completed", recordingStart: START + 3 * MIN, recordingEnd: START + 10 * MIN }],
+    }));
+    expect((await remove(21)).body.code).toBe("RECORDING_NOT_FILED");
+    const fake = createDrive();
+    await processJobs({
+      store, now: START + 25 * MIN, workerId: "fndel-filing", handlers: {
+        file_recording: input => fileRecording({ store, drive: fake, download: async (record, { start, end }) => syntheticContent(record.providerFileId, start, end), rootFolderId: fake.rootFolderId, ...input }),
+        delete_vendor_copy: async ({ job, leaseVersion }) => ({ status: (await store.completeJob({ jobId: job.id, leaseVersion })) ? "DONE" : "LEASE_LOST" }),
+      },
+    });
+    expect((await view(r, START + 26 * MIN)).recording.now).toMatchObject({ state: "STORED", files: 1, stored: 1 });
+    expect((await remove(26)).status).toBe(200);
+    expect(await view(r, START + 27 * MIN)).toBeUndefined();
+    const lesson = await store.lesson(lessonId);
+    const folder = fake.ensureFolder(fake.ensureFolder(fake.rootFolderId, Core.monthlyFolderName(lesson.date)), r.label);
+    expect(await fake.listNames(folder)).toHaveLength(1);
+    expect((await store.fileRecord(id)).plannedName).toContain(r.label);
   });
 
   test("FN-4: with no Zoom notice and no tutor's page, the people's asks let the server look at the room: Zoom's live session is found and kept as Zoom's own fact, two people in it start the recording, and looks are spaced (20 seconds while nothing records)", async () => {
