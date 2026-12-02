@@ -602,6 +602,16 @@ try {
     await expect(visitor.locator('.classroom-paste').getByRole('alert')).toContainText('這不是有效的 iHear 個人課程連結');
     await expect(box).toHaveValue('');
     expect(visitor.url()).toBe(`${origin}/classroom`);
+    // 2026-12-02: a fixed room's link (/classroom/r/FR-…#k=…) goes to that room's door, its key never in a
+    // request address. This check's site has no fixed rooms, so the door is stood in for.
+    const room = `FR-${'0123456789abcdef'.repeat(2)}`, roomKey = 'r'.repeat(43);
+    await visitor.route(`${origin}/classroom/r/**`, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>door</title>' }));
+    await box.fill(`${origin}/classroom/r/${room}#k=${roomKey}`);
+    await go.click();
+    await expect.poll(() => visitor.evaluate(() => window.location.pathname + window.location.hash)).toBe(`/classroom/r/${room}#k=${roomKey}`);
+    expect(requests.filter(url => url.includes(roomKey))).toEqual([]);
+    await visitor.unroute(`${origin}/classroom/r/**`);
+    await visitor.goto(`${origin}/classroom`);
     // The real link opens this lesson's room, and the key leaves the address bar at once.
     await box.fill(lesson.link);
     await go.click();

@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { applyClassroomEntry, applyClassroomSwitch, CLASSROOM_SWITCH_LINE, readClassroomEntrySwitch } from "../scripts/classroom-entry.mjs";
 import { classroomEntryAccess } from "../lib/classroom-entry";
-import { JOIN_KEY_PATTERN, LESSON_ID_PATTERN, parseStudentLink, studentRoomPath } from "../lib/classroom-link";
+import { JOIN_KEY_PATTERN, LESSON_ID_PATTERN, parseStudentLink, ROOM_ID_PATTERN, studentRoomPath } from "../lib/classroom-link";
 import { classroomLocaleOf, htmlLangOf, LOCALE_NAMES } from "../lib/classroom-locale";
 import { homeCopy } from "../app/classroom/classroom-home-copy";
 import { lobbyCopy } from "../app/classroom/classroom-lobby-copy";
@@ -182,11 +182,51 @@ describe("a pasted personal link is read on the page, never followed", () => {
     expect(parseStudentLink(input, ORIGIN)).toBeNull();
   });
 
-  test("whatever is pasted, the only place it can lead is a classroom on this site", () => {
-    const samples = ["https://evil.example", "/classroom/", "/classroom/%0d%0a", `/classroom/${LESSON}#k=${KEY}`, `${ORIGIN}/classroom/${LESSON}?k=${KEY}`, "\u0000", "/\\evil.example"];
+  // 2026-12-02: a fixed room's link (one per room, shared by its students; the tutor link looks the same).
+  const ROOM = "FR-0123456789abcdef0123456789abcdef";
+
+  test("a fixed room's id is the one lib/classroom-fixed-rooms.ts makes", async () => {
+    const source = await readFile(path.join(process.cwd(), "lib/classroom-fixed-rooms.ts"), "utf8");
+    expect(/export const ROOM_ID = (\/.+\/);/.exec(source)?.[1]).toBe(String(ROOM_ID_PATTERN));
+    expect(ROOM).toMatch(ROOM_ID_PATTERN);
+  });
+
+  test.each([
+    ["a fixed room's link as given (#k=)", `${ORIGIN}/classroom/r/${ROOM}#k=${KEY}`],
+    ["a fixed room's address without the site", `/classroom/r/${ROOM}#k=${KEY}`],
+    ["a fixed room's link with spaces around it", `\t${ORIGIN}/classroom/r/${ROOM}#k=${KEY}  `],
+  ])("accepts %s, and leads to that room's door", (_name, input) => {
+    const link = parseStudentLink(input, ORIGIN);
+    expect(link).toEqual({ roomId: ROOM, key: KEY });
+    expect(studentRoomPath(link)).toBe(`/classroom/r/${ROOM}#k=${KEY}`);
+  });
+
+  test.each([
+    ["another site", `https://evil.example/classroom/r/${ROOM}#k=${KEY}`],
+    ["a look-alike host", `https://www.ihearus.org.evil.example/classroom/r/${ROOM}#k=${KEY}`],
+    ["the same host over plain http", `http://www.ihearus.org/classroom/r/${ROOM}#k=${KEY}`],
+    ["a room id the site does not make", `${ORIGIN}/classroom/r/FR-xyz#k=${KEY}`],
+    ["a room id in capitals", `${ORIGIN}/classroom/r/${ROOM.toUpperCase()}#k=${KEY}`],
+    ["an encoded room id", `${ORIGIN}/classroom/r/%46R-0123456789abcdef0123456789abcdef#k=${KEY}`],
+    ["a deeper path", `${ORIGIN}/classroom/r/${ROOM}/x#k=${KEY}`],
+    ["a way out of the room", `${ORIGIN}/classroom/r/../../admin#k=${KEY}`],
+    ["no key", `${ORIGIN}/classroom/r/${ROOM}`],
+    ["the key in the query (rooms never had it)", `${ORIGIN}/classroom/r/${ROOM}?k=${KEY}`],
+    ["a student's own pass (#p=), not the room's link", `${ORIGIN}/classroom/r/${ROOM}#p=${KEY}`],
+    ["a short key", `${ORIGIN}/classroom/r/${ROOM}#k=abc`],
+    ["two keys", `${ORIGIN}/classroom/r/${ROOM}#k=${KEY}&k=${KEY}`],
+    ["something besides the key", `${ORIGIN}/classroom/r/${ROOM}#k=${KEY}&next=https://evil.example`],
+    ["a redirect parameter", `${ORIGIN}/classroom/r/${ROOM}?next=https://evil.example#k=${KEY}`],
+  ])("refuses %s", (_name, input) => {
+    expect(parseStudentLink(input, ORIGIN)).toBeNull();
+  });
+
+  test("whatever is pasted, the only place it can lead is a lesson or a fixed room on this site", () => {
+    const samples = ["https://evil.example", "/classroom/", "/classroom/%0d%0a", `/classroom/${LESSON}#k=${KEY}`, `${ORIGIN}/classroom/${LESSON}?k=${KEY}`, "\u0000", "/\\evil.example",
+      "/classroom/r/", `/classroom/r/${ROOM}#k=${KEY}`, `${ORIGIN}/classroom/r/${ROOM}#k=${KEY}`, `/classroom/r/%2e%2e#k=${KEY}`];
     for (const input of samples) {
       const link = parseStudentLink(input, ORIGIN);
-      if (link) expect(studentRoomPath(link)).toMatch(/^\/classroom\/[A-Za-z0-9-]{1,36}#k=[A-Za-z0-9_-]{43}$/);
+      if (link) expect(studentRoomPath(link)).toMatch(/^\/classroom\/([A-Za-z0-9-]{1,36}|r\/FR-[0-9a-f]{32})#k=[A-Za-z0-9_-]{43}$/);
     }
   });
 });

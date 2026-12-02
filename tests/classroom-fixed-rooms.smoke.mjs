@@ -42,8 +42,17 @@ let refusingName = false;
 const expectedRefusal = text => /Failed to load resource: the server responded with a status of (403|409|410)/.test(text)
   || (refusingName && /Failed to load resource: the server responded with a status of 400/.test(text))
   || (cuttingAnswers && /net::ERR_CONNECTION_FAILED/.test(text));
+// The Drive card (2026-11-29) asks its API on every load of the owner's page; a site without the site's
+// own Drive grant (CLASSROOM_DRIVE_GRANT=site; this one files locally) answers 404 and the card stays
+// hidden, by design. Only that one address's 404 is expected. And /classroom (where R9's people paste
+// their link, 2026-12-02) asks for the visitor's own lessons: 401 is how it learns nobody is signed in.
+const EXPECTED_ANSWERS = { '/api/admin/classrooms/drive': 404, '/api/classroom/my-lessons': 401 };
+const expectedDriveCardAnswer = message => {
+  const status = Number(/status of (\d{3})/.exec(message.text())?.[1]);
+  return Boolean(status) && EXPECTED_ANSWERS[new URL(message.location().url || 'about:blank', origin).pathname] === status;
+};
 function watch(page, who) {
-  page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text())) report.pageProblems.push(`${who}: ${message.text()}`); });
+  page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !expectedDriveCardAnswer(message)) report.pageProblems.push(`${who}: ${message.text()}`); });
   page.on('pageerror', error => report.pageProblems.push(`${who}: ${error.message}`));
   page.on('dialog', dialog => dialog.accept());
   return page;
@@ -419,7 +428,7 @@ try {
   // student-link person never gets it, and no page in the room says 「小老師」 (the user's point 9). The
   // stand-in plays Zoom and each page's other people are a simulation, so someone else's open Zoom
   // board is played on Eve's page.
-  await check('R9', '小老師連結：用它進來的人在電腦上有「Zoom 白板」按鈕（手機只能看，所以沒有），學生連結進來的人沒有；Zoom 白板開著時教室白板先收起、關掉後回來；頁面沒有「小老師」字樣', async () => {
+  await check('R9', '小老師連結（和學生連結一樣，貼在線上教室首頁的框也進得來）：用它進來的人在電腦上有「Zoom 白板」按鈕（手機只能看，所以沒有），學生連結進來的人沒有；Zoom 白板開著時教室白板先收起、關掉後回來；頁面沒有「小老師」字樣', async () => {
     await admin.goto(`${origin}/admin/classrooms/rooms`);
     await admin.locator('[data-room-direct-choice] input[type="checkbox"]').check();
     await admin.getByLabel('教室名稱（例如 Room 1）').fill('Room T');
@@ -428,9 +437,16 @@ try {
     const studentLink = (await admin.locator('[data-room-link] code').innerText()).trim();
     const tutorLink = (await admin.locator('[data-room-tutor-link] code').innerText()).trim();
     await admin.getByRole('button', { name: '我已經記下連結' }).click();
-    const enter = async (options, roomLink, name) => {
+    const enter = async (options, roomLink, name, { pasted = false } = {}) => {
       const page = watch(await (await context(options)).newPage(), `room-t-${name}`);
-      await page.goto(roomLink);
+      if (pasted) {
+        // 2026-12-02 (the user: 要確認小老師和學生都能此連結進去): the link pasted into the box on
+        // /classroom leads to the room's door, which takes the key out of the address at once.
+        await page.goto(`${origin}/classroom`);
+        await page.getByLabel('貼上個人課程連結').fill(roomLink);
+        await page.getByRole('button', { name: '前往教室' }).click();
+        await expect(page).toHaveURL(new RegExp(`${origin}/classroom/r/FR-[0-9a-f]{32}$`));
+      } else await page.goto(roomLink);
       await page.getByLabel(/Your English Name/).fill(name);
       await page.getByRole('button', { name: '進入教室' }).click();
       await expect(page).toHaveURL(new RegExp(`${origin}/classroom/L-[0-9a-f]{32}$`));
@@ -442,8 +458,8 @@ try {
       expect(await page.locator('body').innerText()).not.toContain('小老師');
       await expect(page.locator('[aria-label*="小老師"], [data-tip*="小老師"], [title*="小老師"]')).toHaveCount(0);
     };
-    const eve = await enter({}, studentLink, 'Eve');
-    const tina = await enter({}, tutorLink, 'Tina');
+    const eve = await enter({}, studentLink, 'Eve', { pasted: true });
+    const tina = await enter({}, tutorLink, 'Tina', { pasted: true });
     const zoomBoard = tina.locator('[data-tool="whiteboard"]');
     // The tutor-link person may open Zoom's board at once (Zoom's host or a manager); the student may not.
     await expect(zoomBoard).toBeEnabled();
