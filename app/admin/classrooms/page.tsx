@@ -22,6 +22,7 @@ const copy = {
   en: {
     roomsLink: "Fixed rooms →",
     title: "Classrooms", intro: "Live state of today's one-to-one lessons. Recording and filing only count as done when the video service or P1 confirmed them.",
+    introRooms: "Live state of the fixed rooms' lessons and their recordings. Keep this page open after a recorded lesson: while it is open, the recording keeps going to Google Drive (every 15 seconds).",
     synthetic: "Synthetic mode: test data only, not connected to a video service or Google Drive.", ownerOnly: "Owner access is required.",
     refreshed: "Updated", tickFailed: "The server's periodic work did not run on the last refresh; the overview may lag.",
     groups: { ANOMALY: "Problems", LIVE: "In progress", WAITING: "Waiting to start", ENDED: "Ended" } as Record<string, string>,
@@ -53,6 +54,7 @@ const copy = {
   zhHant: {
     roomsLink: "固定教室 →",
     title: "教室總覽", intro: "今天各堂一對一課程的即時狀態。錄影與歸檔要有視訊服務或 P1 的確認才算完成。",
+    introRooms: "固定教室各堂課的即時狀態和錄影。有錄影的課結束後，請讓這一頁開著：開著的時候，錄影會繼續存進 Google 雲端硬碟（每 15 秒一次）。",
     synthetic: "合成模式：只有測試資料，沒有連到視訊服務或 Google Drive。", ownerOnly: "需要擁有者權限。",
     refreshed: "更新時間", tickFailed: "上一次更新時，伺服器排程沒有執行，總覽可能落後。",
     groups: { ANOMALY: "異常", LIVE: "進行中", WAITING: "等待開始", ENDED: "已結束" } as Record<string, string>,
@@ -84,6 +86,7 @@ const copy = {
   zhHans: {
     roomsLink: "固定教室 →",
     title: "教室总览", intro: "今天各堂一对一课程的实时状态。录像与归档要有视频服务或 P1 的确认才算完成。",
+    introRooms: "固定教室各堂课的实时状态和录像。有录像的课结束后，请让这一页开着：开着的时候，录像会继续存进 Google 云端硬盘（每 15 秒一次）。",
     synthetic: "合成模式：只有测试数据，没有连接到视频服务或 Google Drive。", ownerOnly: "需要所有者权限。",
     refreshed: "更新时间", tickFailed: "上一次更新时，服务器的定时作业没有执行，总览可能滞后。",
     groups: { ANOMALY: "异常", LIVE: "进行中", WAITING: "等待开始", ENDED: "已结束" } as Record<string, string>,
@@ -134,7 +137,7 @@ type Card = {
 type Anomaly = { lessonId: string; lessonCode: string | null; code: string; label: string; severity: string; firstSeenAt: string | null; openedAt: string | null; lastSeenAt: string | null; resolvedAt: string | null; handled: boolean; acknowledgedBy: string | null; acknowledgedAt: string | null; note: string | null };
 type Lesson = { lessonId: string; code: string; startsAt: string; endsAt: string; timeZone?: string | null; cancelled: boolean; tutorCode: string | null; studentCodes: string[] };
 type AccessAction = "cancel" | "revoke_link" | "reissue_link";
-type Overview = { mode: string | null; trialConsent?: boolean; scheduling?: Scheduling; dashboard: { generatedAt: string; groups: Record<string, Card[]>; counts: Record<string, number> }; anomalies: Anomaly[]; lessons: Lesson[] };
+type Overview = { mode: string | null; trialConsent?: boolean; oneToOne?: boolean; scheduling?: Scheduling; dashboard: { generatedAt: string; groups: Record<string, Card[]>; counts: Record<string, number> }; anomalies: Anomaly[]; lessons: Lesson[] };
 
 const GROUPS = ["ANOMALY", "LIVE", "WAITING", "ENDED"];
 // Times are shown in US Eastern (the house zone) with their abbreviation (2026-11-17); before,
@@ -313,10 +316,13 @@ export default function ClassroomsPage() {
     await refresh();
   });
 
+  // 2026-12-02 (the user: 「把一對一排課收起來」, lib/classroom-one-to-one.ts): with the one-to-one lessons put
+  // away, the page is the fixed rooms' own: their lessons always shown, no form to add a lesson, no list.
+  const oneToOne = overview?.oneToOne === true;
   const isRoomLesson = (code: string) => code.startsWith("ROOM-");
   const wanted = lessonSearch.trim().toLowerCase();
-  const shownIn = (group: string) => (overview?.dashboard.groups[group] ?? []).filter((card) => (showRoomLessons || !isRoomLesson(card.lessonCode)) && (!wanted || card.lessonCode.toLowerCase().includes(wanted)));
-  const hiddenRoomLessons = showRoomLessons ? 0 : GROUPS.reduce((sum, group) => sum + (overview?.dashboard.groups[group] ?? []).filter((card) => isRoomLesson(card.lessonCode)).length, 0);
+  const shownIn = (group: string) => (overview?.dashboard.groups[group] ?? []).filter((card) => (showRoomLessons || !oneToOne || !isRoomLesson(card.lessonCode)) && (!wanted || card.lessonCode.toLowerCase().includes(wanted)));
+  const hiddenRoomLessons = showRoomLessons || !oneToOne ? 0 : GROUPS.reduce((sum, group) => sum + (overview?.dashboard.groups[group] ?? []).filter((card) => isRoomLesson(card.lessonCode)).length, 0);
   const counts = Object.fromEntries(GROUPS.map((group) => [group, shownIn(group).length]));
   // Round 18f: a reissued link goes right under its lesson's row in the list, where it was asked for.
   const linkInRow = linkBox?.kind === "reissued" && !!overview?.lessons.some((item) => item.code === linkBox.code);
@@ -327,7 +333,7 @@ export default function ClassroomsPage() {
     <section className="admin-page classroom-overview">
       <header className="admin-page-head">
         {/* 2026-11-29 (the user could not find the fixed rooms): their own page, one press away. */}
-        <div><h1>{text.title}</h1><p>{text.intro}</p><p><a className="admin-button secondary" href="/admin/classrooms/rooms" data-rooms-link>{text.roomsLink}</a></p></div>
+        <div><h1>{text.title}</h1><p data-overview-intro={oneToOne ? "one-to-one" : "rooms"}>{oneToOne ? text.intro : text.introRooms}</p><p><a className="admin-button secondary" href="/admin/classrooms/rooms" data-rooms-link>{text.roomsLink}</a></p></div>
         <p className="admin-muted">{text.refreshed}: {refreshedAt ? stamp(refreshedAt) : "—"}<br />{text.houseTimes}</p>
       </header>
       {overview?.mode === "synthetic" && <p className="classroom-synthetic" role="note">{text.synthetic}</p>}
@@ -336,7 +342,7 @@ export default function ClassroomsPage() {
 
       <div className="admin-toolbar classroom-lesson-filter" data-lesson-filter>
         <input className="admin-search" type="search" value={lessonSearch} placeholder={text.findLesson} aria-label={text.findLesson} onChange={(event) => setLessonSearch(event.target.value)} />
-        <label className="admin-muted"><input type="checkbox" checked={showRoomLessons} onChange={(event) => setShowRoomLessons(event.target.checked)} /> {text.showRooms}</label>
+        {oneToOne && <label className="admin-muted"><input type="checkbox" checked={showRoomLessons} onChange={(event) => setShowRoomLessons(event.target.checked)} /> {text.showRooms}</label>}
         {hiddenRoomLessons > 0 && <span className="admin-muted" data-hidden-room-lessons={hiddenRoomLessons}>{hiddenRoomLessons} {text.hiddenRooms}</span>}
       </div>
       <div className="classroom-counts">
@@ -434,7 +440,7 @@ export default function ClassroomsPage() {
         ) : <p className="admin-muted">{text.noAnomalies}</p>}
       </div>
 
-      <div className="admin-panel classroom-panel classroom-add-panel">
+      {oneToOne && <div className="admin-panel classroom-panel classroom-add-panel">
         <LessonForm locale={locale} busy={busy} scheduling={overview?.scheduling ?? null} onSubmit={addLesson} onChange={hideLink} />
         {linkBox && !linkInRow && linkBoxView("top")}
         {hiddenLink && !linkBox && <p className="classroom-link-hidden" role="status" data-link-hidden={hiddenLink}>{words.linkHidden(hiddenLink)}</p>}
@@ -470,7 +476,7 @@ export default function ClassroomsPage() {
             </table>
           </div>
         ) : null}
-      </div>
+      </div>}
 
       {(overview?.mode === "synthetic" || overview?.trialConsent) && (
         <div className="admin-panel classroom-panel">

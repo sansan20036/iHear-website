@@ -540,6 +540,23 @@ try {
     await tina.close();
   });
 
+  // 2026-12-02 (the user: 「把一對一排課收起來」): this site does not switch them on (CLASSROOM_ONE_TO_ONE),
+  // so they are put away: the overview is the fixed rooms' own, and /classroom shows everyone the box.
+  await check('R10', '一對一排課收起來：教室總覽只有固定教室的課，沒有新增課程的表單和課程清單，也沒有「也顯示固定教室的課」；登入的擁有者打開線上教室首頁看到貼連結的框，不是「我的課程」', async () => {
+    await admin.goto(`${origin}/admin/classrooms`);
+    await expect(admin.locator('.classroom-card', { hasText: 'ROOM-' }).first()).toBeVisible();
+    await expect(admin.locator('[data-overview-intro]')).toHaveAttribute('data-overview-intro', 'rooms');
+    await expect(admin.locator('[data-overview-intro]')).toContainText('有錄影的課結束後，請讓這一頁開著');
+    await expect(admin.locator('[data-add-lesson], .classroom-add-panel, .classroom-lessons')).toHaveCount(0);
+    await expect(admin.getByText('也顯示固定教室的課')).toHaveCount(0);
+    await expect(admin.locator('[data-hidden-room-lessons]')).toHaveCount(0);
+    await expect(admin.locator('[data-rooms-link]')).toBeVisible();
+    await admin.goto(`${origin}/classroom`);
+    await expect(admin.getByLabel('貼上個人課程連結')).toBeVisible();
+    await expect(admin.locator('.classroom-mine')).toHaveCount(0);
+    await shot(admin, 'r10-one-to-one-put-away');
+  });
+
   await check('R7', '沒有對外請求，頁面沒有非預期的錯誤', async () => {
     if (report.externalRequests.length) throw new Error(`external requests: ${report.externalRequests.join(', ')}`);
     if (report.pageProblems.length) throw new Error(`page problems: ${report.pageProblems.join(' | ')}`);

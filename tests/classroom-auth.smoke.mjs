@@ -14,7 +14,7 @@ import { redactLinks, withoutLinkKeys, screenshotSafely, localContext, startAcad
 const secret = 'classroom-auth-browser-acceptance-only';
 const owner = 'auth-owner@example.test', tutor = 'auth-tutor@example.test';
 Object.assign(process.env, {
-  CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-auth-webhook-local-only',
+  CLASSROOM_ONE_TO_ONE: 'on', CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-auth-webhook-local-only',
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-auth-token-local-only', VERCEL_ENV: '',
 });
 const server = await startAcademyServer({ port: 3243, secret, owners: [owner], name: 'classroom-auth' });

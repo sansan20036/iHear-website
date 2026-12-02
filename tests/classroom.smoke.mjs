@@ -13,7 +13,7 @@ const secret = 'classroom-local-acceptance-only-not-production';
 const webhookSecret = 'classroom-webhook-local-acceptance-only';
 const owner = 'classroom-owner@example.test', editor = 'classroom-editor@example.test', tutor = 'classroom-tutor@example.test';
 Object.assign(process.env, {
-  CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: webhookSecret,
+  CLASSROOM_ONE_TO_ONE: 'on', CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: webhookSecret,
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-token-local-acceptance-only', VERCEL_ENV: '',
 });
 // The release switch this build was made with (data/classroom-entry.json, on since P3 D2): the

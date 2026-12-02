@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { oneToOneShown } from "../../../../lib/classroom-one-to-one";
+
 import { authorizeAdminRequest } from "../../../../lib/admin-auth";
 import { appendAdminActivity } from "../../../../lib/admin-store";
 import { testConsentMode } from "../../../../lib/classroom-consent-gate";
@@ -29,7 +31,8 @@ export async function GET(request: Request) {
     // Test consent for TEST- codes (consents route): a local vendor trial, or in production the
     // closed adult pilot only (lib/classroom-consent-gate.ts).
     const trialConsent = testConsentMode() !== null;
-    return NextResponse.json({ mode: providerMode(), trialConsent, ...overview }, { headers: NO_STORE_HEADERS });
+    // 2026-12-02: whether the page shows the one-to-one parts (lib/classroom-one-to-one.ts).
+    return NextResponse.json({ mode: providerMode(), trialConsent, oneToOne: oneToOneShown(), ...overview }, { headers: NO_STORE_HEADERS });
   } catch {
     return NextResponse.json({ error: "The classroom overview is temporarily unavailable" }, { status: 503, headers: NO_STORE_HEADERS });
   }

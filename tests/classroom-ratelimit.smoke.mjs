@@ -12,7 +12,7 @@ import { redactLinks, screenshotSafely, localContext, startAcademyServer } from 
 const secret = 'classroom-ratelimit-smoke-key-never-use-in-production';
 const owner = 'ratelimit-owner@example.test', tutor = 'ratelimit-tutor@example.test';
 Object.assign(process.env, {
-  CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-ratelimit-webhook-local-only',
+  CLASSROOM_ONE_TO_ONE: 'on', CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-ratelimit-webhook-local-only',
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-ratelimit-token-local-only', VERCEL_ENV: '',
 });
 const server = await startAcademyServer({ port: 3247, secret, owners: [owner], name: 'classroom-ratelimit' });

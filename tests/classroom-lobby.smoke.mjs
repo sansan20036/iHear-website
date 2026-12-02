@@ -15,7 +15,7 @@ const release = { version: /version: "([^"]+)"/.exec(releaseSource)[1], label: /
 const secret = 'classroom-lobby-browser-acceptance-only';
 const owner = 'lobby-owner@example.test', tutor = 'lobby-tutor@example.test';
 Object.assign(process.env, {
-  CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-lobby-webhook-local-only',
+  CLASSROOM_ONE_TO_ONE: 'on', CLASSROOM_PROVIDER: 'synthetic', CLASSROOM_DRIVE: 'local', CLASSROOM_WEBHOOK_SECRET: 'classroom-lobby-webhook-local-only',
   CLASSROOM_SYNTHETIC_SECRET: 'classroom-lobby-token-local-only', VERCEL_ENV: '',
 });
 const server = await startAcademyServer({ port: 3276, secret, owners: [owner], name: 'classroom-lobby' });

@@ -35,6 +35,9 @@ vi.stubEnv("CLASSROOM_DRIVE", "local");
 vi.stubEnv("CLASSROOM_WEBHOOK_SECRET", SECRET);
 vi.stubEnv("CLASSROOM_SYNTHETIC_SECRET", "classroom-token-test-only");
 vi.stubEnv("VERCEL_ENV", "");
+// 2026-12-02: the one-to-one lessons are put away unless switched on (lib/classroom-one-to-one.ts); these
+// tests are about them, so on. "my lessons" below checks the put-away answer too.
+vi.stubEnv("CLASSROOM_ONE_TO_ONE", "on");
 const lessons = await import("../app/api/admin/classrooms/route");
 const tickRoute = await import("../app/api/admin/classrooms/tick/route");
 const consents = await import("../app/api/admin/classrooms/consents/route");
@@ -771,6 +774,36 @@ describe("my lessons (/classroom)", () => {
     const route = await import("../app/api/classroom/my-lessons/route");
     return read(await route.GET(new Request(`${ORIGIN}/api/classroom/my-lessons`)));
   }
+
+  // 2026-12-02 (the user: 「把一對一排課收起來」): put away (the default), nobody gets a list of lessons, the
+  // owner's overview says the one-to-one parts are not shown, and nothing else changes for the lessons.
+  test("with the one-to-one lessons put away (the default) nobody gets a list and the overview says so; switched on, as before", async () => {
+    at("2026-11-21T01:00:00Z");
+    await createLesson({ date: "2026-11-21", code: "TEST-OFF1", time: "10:00", tutorCode: "TEST-OFFT1", studentCode: "TEST-OFFS1" });
+    expect((await overview()).oneToOne).toBe(true);
+    vi.stubEnv("CLASSROOM_ONE_TO_ONE", "");
+    try {
+      for (const who of [TUTOR, OWNER, null]) {
+        const answer = await myLessons(who);
+        expect(answer).toMatchObject({ status: 200, body: { ok: true, oneToOne: false } });
+        expect(answer.body.lessons).toBeUndefined();
+        expect(answer.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      }
+      const owners = await overview();
+      expect(owners.oneToOne).toBe(false);
+      // Still there: the lesson itself and its place on the overview.
+      expect(owners.lessons.map(lesson => lesson.code)).toContain("TEST-OFF1");
+      for (const value of ["off", "true", "1", "ON"]) {
+        vi.stubEnv("CLASSROOM_ONE_TO_ONE", value);
+        expect((await myLessons(TUTOR)).body).toEqual({ ok: true, oneToOne: false });
+      }
+    } finally {
+      vi.stubEnv("CLASSROOM_ONE_TO_ONE", "on");
+    }
+    const back = await myLessons(TUTOR);
+    expect(back).toMatchObject({ status: 200, body: { ok: true, admin: false } });
+    expect(back.body.lessons.map(lesson => lesson.code)).toContain("TEST-OFF1");
+  });
 
   test("signed out it asks for a sign-in, and while the classroom is closed it is closed for everyone; never cached", async () => {
     at("2026-11-21T01:00:00Z");

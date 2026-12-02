@@ -83,7 +83,8 @@ export default function ClassroomHome() {
         const data = await response.json().catch(() => ({}));
         if (stopped) return;
         if (response.status === 503 && data?.code === "PROVIDER_UNAVAILABLE") setView({ kind: "closed", staffSignIn: false });
-        else if (response.status === 401) setView({ kind: "signedOut" });
+        // 2026-12-02: one-to-one lessons put away (lib/classroom-one-to-one.ts): the way in with a link for everyone.
+        else if (response.status === 401 || (response.ok && data?.oneToOne === false)) setView({ kind: "signedOut" });
         else if (response.ok && data?.ok) setView({ kind: "mine", admin: data.admin === true, lessons: Array.isArray(data.lessons) ? data.lessons : [] });
         else setView({ kind: "unavailable" });
         setNow(Date.now());

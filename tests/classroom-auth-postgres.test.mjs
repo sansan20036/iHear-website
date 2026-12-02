@@ -34,6 +34,8 @@ vi.stubEnv("IHEAR_FORCE_FILE_STORE", "1");
 vi.stubEnv("IHEAR_TEST_DATA_DIR", dataDirectory);
 vi.stubEnv("CLASSROOM_PROVIDER", "synthetic");
 vi.stubEnv("CLASSROOM_DRIVE", "local");
+// 2026-12-02: one-to-one lessons are put away unless switched on (lib/classroom-one-to-one.ts); these are.
+vi.stubEnv("CLASSROOM_ONE_TO_ONE", "on");
 vi.stubEnv("CLASSROOM_SYNTHETIC_SECRET", "classroom-auth-token-test-only");
 vi.stubEnv("VERCEL_ENV", "");
 

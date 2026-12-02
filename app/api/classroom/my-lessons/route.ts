@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { auth } from "../../../../auth.js";
 import { normalizeEmail } from "../../../../lib/admins";
 import { myClassroomBlocks } from "../../../../lib/classroom-blocks";
+import { oneToOneShown } from "../../../../lib/classroom-one-to-one";
 import { classroomProvider } from "../../../../lib/classroom-provider";
 import { myClassroomLessons } from "../../../../lib/classroom-service";
 import { classroomStore } from "../../../../lib/classroom-store";
@@ -23,6 +24,8 @@ export async function GET(request: Request) {
   } catch {
     return respond({ error: "The classroom is not available yet", code: "PROVIDER_UNAVAILABLE" }, 503);
   }
+  // 2026-12-02 (lib/classroom-one-to-one.ts): put away, the page shows everyone the way in with a link.
+  if (!oneToOneShown()) return respond({ ok: true, oneToOne: false }, 200);
   const session = await auth();
   const email = normalizeEmail(session?.user?.email);
   if (!email) return respond({ error: "Sign in to see your lessons", code: "SIGN_IN_REQUIRED" }, 401);
