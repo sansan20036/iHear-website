@@ -142,6 +142,9 @@ try {
     await expect(kyle.locator('[data-room-label] strong')).not.toBeEmpty();
     await expect(kyle.locator('[data-room-recorded]')).toHaveCount(0);
     await expect(kyle.locator('input[type="checkbox"]')).toHaveCount(0);
+    // 2026-12-02 (the user: 這應該不要顯示吧，刪掉): no note under the name that it "is not a sign-in".
+    await expect(kyle.getByText('不是登入')).toHaveCount(0);
+    await expect(kyle.locator('.classroom-join-note')).toHaveCount(0);
     await shot(kyle, 'r2-door');
     // A Chinese name is refused at the door now, with the reason (the 400 it gets is expected here).
     refusingName = true;

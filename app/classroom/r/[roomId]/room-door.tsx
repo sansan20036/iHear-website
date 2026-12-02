@@ -191,7 +191,6 @@ export default function RoomDoor({ roomId }: { roomId: string }) {
             <input id="classroom-room-name" name="name" autoComplete="given-name" autoCapitalize="words" spellCheck={false} maxLength={40} required lang="en" inputMode="text"
               value={name} onChange={(event) => setName(event.target.value)} />
             {info?.recorded && <p className="classroom-join-recorded" data-room-recorded>{text.recorded}</p>}
-            <p className="classroom-join-note">{text.note}</p>
             {problem && <p className="classroom-room-problem" role="alert" data-room-problem>{problem}</p>}
             <button type="submit" className="classroom-room-primary" disabled={sending || !name.trim()}>{sending ? text.entering : text.enter}</button>
           </form>
