@@ -158,8 +158,9 @@ export const roomCopy = {
     waitingOther: "Waiting for the other person to enter.",
     syntheticOther: "The test classroom cannot see the other person; use the simulation controls below.",
     otherLeft: "The other person has left the classroom.",
-    // 2026-12-03 (the user, with the teacher): one plain line, no particular person to call.
-    helpContact: "Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.).",
+    // 2026-12-03 (the user, with the teacher): one plain line, no particular person to call; the
+    // contact details themselves are in each class notice, so the line points there (no address here).
+    helpContact: "Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.). The contact details are in your class notice.",
     controls: "Classroom controls", camera: "Camera", microphone: "Microphone", on: "on", off: "off", starting: "starting…", retryDevice: "Try again",
     // In-class chat and raised hands (2026-11-12): nothing is saved.
     chat: "Chat", chatClose: "Close chat", chatNotSaved: "Messages are not saved: they disappear when you leave the classroom.", chatEmpty: "No messages yet.",
@@ -292,7 +293,7 @@ export const roomCopy = {
     waitingOther: "等待對方進入教室。",
     syntheticOther: "測試教室看不到對方是否進入，可以用下方的模擬控制。",
     otherLeft: "對方已離開教室。",
-    helpContact: "有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。",
+    helpContact: "有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等），聯絡方式詳見上課通知。",
     controls: "教室控制", camera: "攝影機", microphone: "麥克風", on: "開", off: "關", starting: "開啟中…", retryDevice: "再試一次",
     chat: "聊天", chatClose: "關閉聊天", chatNotSaved: "聊天內容不會保存，離開教室後就會消失。", chatEmpty: "還沒有訊息。",
     chatLabel: "訊息", chatPlaceholder: "輸入訊息", chatSend: "送出", chatFailed: "訊息沒有送出，請再試一次。", chatYou: "你",
@@ -416,7 +417,7 @@ export const roomCopy = {
     waitingOther: "等待对方进入教室。",
     syntheticOther: "测试教室看不到对方是否进入，可以用下方的模拟控制。",
     otherLeft: "对方已离开教室。",
-    helpContact: "有问题请联系 iHear Team（短信、LINE、WeChat 等）。",
+    helpContact: "有问题请联系 iHear Team（短信、LINE、WeChat 等），联系方式详见上课通知。",
     controls: "教室控制", camera: "摄像头", microphone: "麦克风", on: "开", off: "关", starting: "开启中…", retryDevice: "再试一次",
     chat: "聊天", chatClose: "关闭聊天", chatNotSaved: "聊天内容不会保存，离开教室后就会消失。", chatEmpty: "还没有消息。",
     chatLabel: "消息", chatPlaceholder: "输入消息", chatSend: "发送", chatFailed: "消息没有发送，请再试一次。", chatYou: "你",
