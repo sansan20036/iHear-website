@@ -112,6 +112,13 @@ jobs:
       - name: Zoom webhook to PostgreSQL to recording state (synthetic deliveries, closed-classroom validation)
         run: npm run test:classroom:zoom-webhook-postgres
 
+      # Draft 032 (2026-12-04): each notice queued and sent once, each automatic retry taken once,
+      # also with two and three watches at once on separate connections.
+      - name: Recording watch on PostgreSQL (draft 032)
+        env:
+          RECORDING_WATCH_PG: '1'
+        run: npm run test:recording-watch:postgres
+
       - name: Keep the load results
         if: always()
         uses: actions/upload-artifact@v7

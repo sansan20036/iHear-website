@@ -1373,3 +1373,77 @@ describe("a lesson's time zone (2026-11-17)", () => {
     expect(view.lessons.find(item => item.code === "TEST-TZ2")?.timeZone).toBe("Asia/Taipei");
   });
 });
+
+describe("the recording watch on the scheduled tick (2026-12-04)", () => {
+  // Synthetic end to end: the scheduled route, the file store, the stand-in for Zoom and the local
+  // Drive, with the mail service replaced (nothing leaves the test). The watch's own rules are in
+  // tests/recording-watch/.
+  test("off unless switched on; on: a paused filing is told once, with the room, the time and the reason, never a code, address or link; the filed copy is then looked at", async () => {
+    const SCHEDULED = "scheduled-tick-secret-test-only-0123456789";
+    vi.stubEnv("CRON_SECRET", SCHEDULED);
+    const scheduled = async () => read(await scheduledRoute.GET(new Request(`${ORIGIN}/api/classroom/scheduled-tick`, { headers: { authorization: `Bearer ${SCHEDULED}` } })));
+    const emails = [];
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url, init) => {
+      if (!String(url).startsWith("https://api.resend.com/")) return realFetch(url, init);
+      emails.push({ key: init.headers["Idempotency-Key"], ...JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: `synthetic-message-${emails.length}` }), { status: 200 });
+    });
+    try {
+      at("2026-12-15T07:50:00Z");
+      const lesson = { ...(await createLesson({ date: "2026-12-15", code: "TEST-L50", time: "16:00", tutorCode: "TEST-T50", studentCode: "TEST-S50" })), sessionId: "SYN-SESSION-50" };
+      expect((await setConsent("TEST-S50", "student")).status).toBe(200);
+      expect((await setConsent("TEST-T50", "tutor")).status).toBe(200);
+      at("2026-12-15T07:56:00Z");
+      await startLesson(lesson, ["UUID-T50", "UUID-S50"]);
+      at("2026-12-15T07:56:10Z");
+      await tick();
+      // The Drive is full when the recording arrives.
+      vi.stubEnv("CLASSROOM_DRIVE_LOCAL_QUOTA_BYTES", "100");
+      at("2026-12-15T09:05:00Z");
+      const video = { id: "SYN-FILE-V50", recording_type: "shared_screen_with_speaker_view", file_extension: "MP4", file_type: "MP4", file_size: 2048, status: "completed", recording_start: "2026-12-15T08:00:00Z", recording_end: "2026-12-15T09:00:00Z" };
+      expect((await zoom("session.recording_completed", lesson, { recording_files: [video] })).status).toBe(200);
+      afterResponse.length = 0;
+
+      // Off (the default): the answer is as before, and nothing is sent.
+      vi.stubEnv("CLASSROOM_RECORDING_WATCH", "");
+      const off = await scheduled();
+      expect(off).toMatchObject({ status: 200, body: { ok: true } });
+      expect(off.body).not.toHaveProperty("watch");
+      const opened = (await classroomStore().listAnomalies([lesson.lessonId])).find(entry => entry.code === "FILING_BLOCKED");
+      expect(opened).toMatchObject({ severity: "error", resolvedAt: null });
+
+      vi.stubEnv("CLASSROOM_RECORDING_WATCH", "on");
+      vi.stubEnv("CLASSROOM_NOTICE_TO", "owner@example.test");
+      vi.stubEnv("ACADEMY_INQUIRY_FROM", "iHear Academy <academy@example.test>");
+      vi.stubEnv("RESEND_API_KEY", "re_test_not_a_real_key");
+      // 17:10 in Taipei: the day's summary goes; the pause is only 5 minutes old, so not told yet.
+      at("2026-12-15T09:10:00Z");
+      expect(await scheduled()).toMatchObject({ status: 200, body: { ok: true, watch: { on: true, queued: 1, sent: 1, mail: "ok" } } });
+      expect(emails.map(email => email.key)).toEqual(["ihear-classroom/summary:2026-12-15"]);
+      expect(emails[0].text).toContain("TEST-L50｜12/15 16:00（台北）：歸檔暫停（需管理員處理）（已 5 分鐘）");
+      at("2026-12-15T09:21:00Z");
+      expect(await scheduled()).toMatchObject({ status: 200, body: { watch: { queued: 1, sent: 1 } } });
+      at("2026-12-15T09:26:00Z");
+      expect(await scheduled()).toMatchObject({ status: 200, body: { watch: { queued: 0, sent: 0 } } });
+      expect(emails.map(email => email.key)).toEqual(["ihear-classroom/summary:2026-12-15", `ihear-classroom/anomaly:${lesson.lessonId}:FILING_BLOCKED:${opened.openedAt}`]);
+      const [, told] = emails;
+      expect(told).toMatchObject({ to: ["owner@example.test"], from: "iHear Academy <academy@example.test>", subject: "[iHear 線上教室] TEST-L50：歸檔暫停（需管理員處理）" });
+      expect(told.text).toContain("上課時間：12/15 16:00–17:00（台北）／12/15 03:00–04:00（美東）");
+      expect(told.text).toContain("原因：雲端硬碟空間不足");
+      for (const email of emails) {
+        for (const value of ["TEST-S50", "TEST-T50", TUTOR, OWNER, "SYN-FILE-V50", "http", lesson.key, ...PLANTED]) expect(email.subject + email.text).not.toContain(value);
+      }
+
+      // Space is freed: filed by the first call after the paused filing's 30-minute recheck, and its
+      // copy in Drive is looked at in the same call; nothing more is sent.
+      vi.stubEnv("CLASSROOM_DRIVE_LOCAL_QUOTA_BYTES", "");
+      at("2026-12-15T09:45:00Z");
+      expect(await scheduled()).toMatchObject({ status: 200, body: { ok: true, watch: { copiesChecked: 1, copyProblems: 0, queued: 0, sent: 0 } } });
+      expect(emails).toHaveLength(2);
+    } finally {
+      vi.stubEnv("CLASSROOM_RECORDING_WATCH", "");
+      vi.unstubAllGlobals();
+    }
+  });
+});
