@@ -492,7 +492,10 @@ describe("the admin page's helpers for many rooms", () => {
     // Every link anew: the rooms go in parts the server takes, and the confirm says what happens to
     // the links handed out and to the people waiting.
     expect(page).toContain('exportInParts(targets, (ids) => send("export_links", { rooms: ids }))');
-    expect(page).toContain("已經發出去的舊連結都不能再用來進教室（已經在教室裡的人不受影響）。正在等待進入的人，要用新連結重新輸入名字。");
+    // 2026-12-03: the page's words are in rooms-copy.ts, in the admin's three languages.
+    const copy = await readFile(path.resolve("app/admin/classrooms/rooms/rooms-copy.ts"), "utf8");
+    expect(page).toContain("window.confirm(t.exportAllConfirm(all.length))");
+    expect(copy).toContain("已經發出去的舊連結都不能再用來進教室（已經在教室裡的人不受影響）。正在等待進入的人，要用新連結重新輸入名字。");
     // Round 4: the links received are shown before the rooms are read again; nothing is sent again by
     // itself (a change only ever starts from a person's press, after a confirm); every answer is waited
     // for a limited time, and a request with no answer is caught, never thrown past the list.
@@ -511,14 +514,15 @@ describe("the admin page's helpers for many rooms", () => {
     }
     expect(lf).toContain("signal: AbortSignal.timeout(ANSWER_WITHIN_MS)");
     expect(lf.match(/try \{ answer = await send\(/g)).toHaveLength(2);
-    expect(lf).toContain("ERRORS.OUTCOME_UNKNOWN");
+    expect(lf).toContain("t.errors.OUTCOME_UNKNOWN");
     // The file is made only after the rooms were read again (a link replaced since is left out).
     const download = lf.slice(lf.indexOf("async function download()"), lf.indexOf("function dismiss()"));
     expect(download.indexOf("await recheck(")).toBeGreaterThan(-1);
     expect(download.indexOf("await recheck(")).toBeLessThan(download.indexOf("new Blob("));
     // A list with links not yet downloaded asks before the page is left or the list is put away.
     expect(lf).toContain('window.addEventListener("beforeunload", warn)');
-    expect(lf).toContain("這份清單還沒有下載。");
+    expect(lf).toContain("window.confirm(t.dismissConfirm)");
+    expect(copy).toContain("這份清單還沒有下載。");
   });
 });
 

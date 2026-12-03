@@ -120,6 +120,27 @@ try {
     await expect(expiry).toHaveCount(0);
   });
 
+  // 2026-12-03 (the user: 「選英文(EN)，還是顯示中文」): the card speaks the admin's language.
+  await check('D2c', '後台切到 EN：Drive 卡片整張是英文（標題、帳號、資料夾、檢查結果、空間、按鈕），只有資料夾自己的名字是中文；切到简是簡體；切回繁恢復原文', async () => {
+    const language = (name) => page.locator('.admin-languages button', { hasText: name });
+    await language('EN').click();
+    await expect(card.locator('h2')).toHaveText('Where recordings are kept (Google Drive)');
+    await expect(card.locator('[data-drive-account]')).toHaveText('Connected Google account: teacher-drive@example.test');
+    await expect(card.locator('[data-drive-folder]')).toContainText('Folder: iHear 線上教室錄影');
+    await expect(card.getByRole('link', { name: 'Open in Google Drive' })).toBeVisible();
+    await expect(card.locator('[data-drive-check]')).toHaveText('The permission is valid; only you can see the folder.');
+    await expect(card.locator('[data-drive-space]')).toContainText('Google Drive has 15.0 GB free');
+    for (const name of ['Check again', 'Reconnect', 'Disconnect']) await expect(card.getByRole('button', { name })).toBeVisible();
+    expect((await card.innerText()).replaceAll('iHear 線上教室錄影', '')).not.toMatch(/[㐀-鿿]/);
+    await shot(page, 'd2c-english');
+    await language('简').click();
+    await expect(card.locator('h2')).toHaveText('录像存放位置（Google 云端硬盘）');
+    await expect(card.getByRole('button', { name: '重新检查' })).toBeVisible();
+    await language('繁').click();
+    await expect(card.locator('h2')).toHaveText('錄影存放位置（Google 雲端硬碟）');
+    await expect(card.getByRole('button', { name: '重新檢查' })).toBeVisible();
+  });
+
   await check('D3', '資料夾被設成「知道連結的任何人」：按「重新檢查」顯示錄影不會放進去', async () => {
     const folder = [...google.files.values()].find((file) => file.name === 'iHear 線上教室錄影');
     folder.sharing = [{ type: 'anyone', role: 'reader' }];

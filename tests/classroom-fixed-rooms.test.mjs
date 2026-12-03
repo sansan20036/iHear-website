@@ -1595,7 +1595,9 @@ describe("recording in a fixed room with a notice (2026-11-29)", () => {
     expect(of("start", lessonId)).toEqual([first, second]);
   });
 
-  test("FN-3: the owner's end is a lesson's ordinary end: the recording stops and every session ends, no cancellation is stored, and its recordings are filed as <date>_<room>_<time>_第<n>段 in <month>/<room>; the owner's card says recording, processing, then stored, with no list and no consents", async () => {
+  // A whole lesson and its filing: about 5 seconds on a busy computer, so it has its own time limit
+  // (2026-12-03: it ran into the default 5 seconds while the whole classroom suite ran at once).
+  test("FN-3: the owner's end is a lesson's ordinary end: the recording stops and every session ends, no cancellation is stored, and its recordings are filed as <date>_<room>_<time>_第<n>段 in <month>/<room>; the owner's card says recording, processing, then stored, with no list and no consents", { timeout: 30_000 }, async () => {
     const { r, lessonId, idOf } = await noticeRoom(["Ann", "Kyle"]);
     const first = await zoomSession(lessonId, 1, 1, ["Ann", "Kyle"], idOf);
     for (const at of [2, 3]) await tick(lessonId, at);

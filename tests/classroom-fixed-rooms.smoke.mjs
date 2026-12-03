@@ -698,6 +698,47 @@ try {
     await page.close();
   });
 
+  // 2026-12-03 (the user: 「選英文(EN)，還是顯示中文」): the fixed rooms' page speaks the admin's language.
+  await check('R13', '後台切到 EN：固定教室頁整頁是英文（標題、說明、建立教室、每間教室的卡片和按鈕、按下後的確認、錄影還在存的提醒），沒有中文；切到简是簡體；切回繁恢復原文', async () => {
+    const page = await (await context({ email: owner })).newPage();
+    page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !expectedDriveCardAnswer(message)) report.pageProblems.push(`owner-languages: ${message.text()}`); });
+    page.on('pageerror', error => report.pageProblems.push(`owner-languages: ${error.message}`));
+    const asked = [];
+    page.on('dialog', dialog => { asked.push(dialog.message()); void dialog.dismiss(); });
+    // A recording still on its way to Drive, so the page's notice shows too (played, as in R12).
+    await page.route('**/api/admin/classrooms/tick', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, continued: 0, filingOpen: 1 }) }));
+    await page.goto(`${origin}/admin/classrooms/rooms`);
+    await expect(page.locator('h1')).toHaveText('固定教室');
+    const language = name => page.locator('.admin-languages button', { hasText: name });
+    const first = page.locator('article[data-room]').first();
+    await expect(first).toBeVisible();
+    await language('EN').click();
+    await expect(page.locator('h1')).toHaveText('Fixed rooms');
+    await expect(page.locator('[data-overview-link]')).toHaveText('← Classrooms');
+    await expect(page.getByLabel('Room name (e.g. Room 1)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create room' })).toBeVisible();
+    await expect(page.locator('[data-filing-open]')).toContainText('1 lesson still has a recording on the way to Google Drive');
+    await expect(first).toContainText('student link version');
+    await expect(first.getByRole('button', { name: 'Replace link' })).toBeVisible();
+    await expect(first.getByRole('button', { name: 'Delete this room' })).toBeVisible();
+    await expect(first.locator('h3').first()).toHaveText('Waiting');
+    // Nothing on the page in Chinese (rooms' and people's names are typed in English letters).
+    expect(await page.locator('main').innerText()).not.toMatch(/[㐀-鿿]/);
+    // The question before a change is in English too (dismissed: nothing changes).
+    await first.getByRole('button', { name: 'Replace link' }).click();
+    await expect.poll(() => asked.length).toBe(1);
+    expect(asked[0]).toMatch(/^Replace the student link of “.+”\?/);
+    await shot(page, 'r13-english');
+    await language('简').click();
+    await expect(page.locator('[data-overview-link]')).toHaveText('← 在线教室');
+    await expect(first.getByRole('button', { name: '删除这间教室' })).toBeVisible();
+    await language('繁').click();
+    await expect(page.locator('[data-overview-link]')).toHaveText('← 線上教室');
+    await expect(first.getByRole('button', { name: '刪除這間教室' })).toBeVisible();
+    await expect(page.locator('[data-filing-open]')).toContainText('還有 1 堂課的錄影還沒存進 Google 雲端硬碟');
+    await page.close();
+  });
+
   await check('R7', '沒有對外請求，頁面沒有非預期的錯誤', async () => {
     if (report.externalRequests.length) throw new Error(`external requests: ${report.externalRequests.join(', ')}`);
     if (report.pageProblems.length) throw new Error(`page problems: ${report.pageProblems.join(' | ')}`);
