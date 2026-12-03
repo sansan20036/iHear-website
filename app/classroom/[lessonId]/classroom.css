@@ -271,8 +271,9 @@
   .room2-spot { top: 5px; bottom: auto; right: 5px; width: 28px; height: 28px; }
 }
 .room2-waiting { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; width: max-content; max-width: calc(100% - 28px); margin: 0; padding: 8px 14px; border-radius: 12px; background: rgba(255, 255, 255, .94); color: var(--room-ink); font-size: 14px; font-weight: 700; text-align: center; }
-/* 2026-12-03 (the user, with the teacher): whom to ask, under the waiting line, quieter. */
-.room2-waiting-help { display: block; margin-top: 4px; color: var(--room-muted); font-size: 13px; font-weight: 600; }
+/* 2026-12-03 (the user, with the teacher): whom to ask, under the waiting line, quieter; Chinese
+   wraps after its punctuation, never inside a word (keep-all). */
+.room2-waiting-help { display: block; margin-top: 4px; color: var(--room-muted); font-size: 13px; font-weight: 600; word-break: keep-all; overflow-wrap: break-word; }
 .room2-videos .classroom-room-stage-note { position: absolute; top: 18px; left: 18px; z-index: 3; margin: 0; padding: 3px 10px; border-radius: 999px; background: rgba(10, 18, 40, .6); color: #dfe6f3; font-size: 12px; }
 .room2:not([data-mode="people"]) .room2-videos .classroom-room-stage-note { position: static; justify-self: start; margin-top: 6px; background: transparent; color: var(--room-muted); padding: 0; }
 .room2-more-chip { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 4; min-height: 38px; padding: 6px 14px; border: 0; border-radius: 999px; background: var(--room-accent); color: #fff; font: inherit; font-size: 13px; font-weight: 800; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); cursor: pointer; }

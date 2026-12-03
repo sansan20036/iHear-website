@@ -18,5 +18,6 @@
 .classroom-join-room strong { font-size: 18px; }
 .classroom-join-recorded { margin: 0; padding: 8px 12px; border-radius: 10px; background: #eef4ff; color: #1d3a7a; font-size: 14px; line-height: 1.5; }
 .classroom-join-recorded::before { content: "ⓘ "; font-weight: 700; }
-/* 2026-12-03 (the user, with the teacher): whom to ask, on every step of the door, under the rest. */
-.classroom-join-help { margin: 0; padding-top: 10px; border-top: 1px solid var(--room-line, #e3ded2); color: var(--room-muted, #5b5547); font-size: 14px; line-height: 1.5; }
+/* 2026-12-03 (the user, with the teacher): whom to ask, on every step of the door, under the rest.
+   keep-all: Chinese wraps after its punctuation, never inside a word such as 聯絡方式. */
+.classroom-join-help { margin: 0; padding-top: 10px; border-top: 1px solid var(--room-line, #e3ded2); color: var(--room-muted, #5b5547); font-size: 14px; line-height: 1.5; word-break: keep-all; overflow-wrap: break-word; }
