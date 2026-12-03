@@ -182,6 +182,139 @@ async function zoomWritesBlock(page, name) {
     if (!soft) throw new Error(`${name} zoom block: ${problems.join('; ')}`);
   }
 }
+// 2026-12-03 (the user: with three or more people the faces became small, in one thin row): on a computer
+// the people view takes the columns that make the tiles largest in the people's box. This waits for the
+// page to choose them for the box it has now (a resize or a panel moves it), then checks the tiles: one
+// size, 16:9, inside the box, in rows of at most that many, every row centred, nothing scrolling, as
+// large as the box allows; and the same when Zoom writes display: block on its container.
+const bestGallery = (count, width, height) => {
+  let pick = { cols: 1, rows: count, tile: -1, empty: 0 };
+  for (let cols = 1; cols <= count; cols += 1) {
+    const rows = Math.ceil(count / cols);
+    const tile = Math.max(0, Math.min((width - (cols - 1) * 10) / cols, ((height - (rows - 1) * 10) / rows) * 16 / 9));
+    const empty = cols * rows - count;
+    if (tile > pick.tile + 0.5 || (tile >= pick.tile - 0.5 && empty < pick.empty)) pick = { cols, rows, tile, empty };
+  }
+  return pick;
+};
+async function gallery(page, name) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const read = () => page.evaluate(() => {
+    const room = document.querySelector('.room2'), area = document.querySelector('.room2-videos'), strip = document.querySelector('.room2-strip');
+    const style = getComputedStyle(area), rect = area.getBoundingClientRect();
+    const box = { left: rect.left + parseFloat(style.paddingLeft), top: rect.top + parseFloat(style.paddingTop), width: area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), height: area.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) };
+    const tiles = [...document.querySelectorAll('.classroom-media-tile')].map((tile) => tile.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height }));
+    return { cols: Number(room.dataset.galleryCols ?? 0), rows: Number(room.dataset.galleryRows ?? 0), box, tiles, scrolls: strip.scrollHeight > strip.clientHeight + 1 || strip.scrollWidth > strip.clientWidth + 1 };
+  });
+  await expect.poll(async () => { const m = await read(); return m.tiles.length >= 3 && m.cols === bestGallery(m.tiles.length, m.box.width, m.box.height).cols; }, { timeout: 5000 }).toBe(true);
+  const m = await read();
+  await shot(page, `${name}-gallery`);
+  const best = bestGallery(m.tiles.length, m.box.width, m.box.height);
+  // What the one thin row of before gave each tile (auto-fit columns of at least 260px).
+  const before = Math.min(m.tiles.length, Math.max(1, Math.floor((m.box.width + 10) / 270)));
+  const result = { name, cols: m.cols, rows: m.rows, box: [Math.round(m.box.width), Math.round(m.box.height)], tile: Math.round(m.tiles[0].width), best: Math.round(best.tile), beforeTile: Math.round((m.box.width - (before - 1) * 10) / before) };
+  const problems = [];
+  const widths = m.tiles.map((tile) => tile.width);
+  if (Math.max(...widths) - Math.min(...widths) > 1) problems.push(`tiles of different widths: ${widths.map(Math.round).join(', ')}`);
+  if (m.tiles.some((tile) => Math.abs(tile.width * 9 / 16 - tile.height) > 1.5)) problems.push('a tile is not 16:9');
+  if (m.tiles.some((tile) => tile.left < m.box.left - 1 || tile.top < m.box.top - 1 || tile.left + tile.width > m.box.left + m.box.width + 1 || tile.top + tile.height > m.box.top + m.box.height + 1)) problems.push("a tile goes outside the people's box");
+  if (Math.abs(m.tiles[0].width - best.tile) > 3) problems.push(`tiles ${Math.round(m.tiles[0].width)}px, the box allows ${Math.round(best.tile)}px`);
+  const rows = new Map();
+  for (const tile of m.tiles) rows.set(Math.round(tile.top), [...(rows.get(Math.round(tile.top)) ?? []), tile]);
+  if (rows.size !== m.rows) problems.push(`${rows.size} rows, the page chose ${m.rows}`);
+  for (const row of rows.values()) {
+    if (row.length > m.cols) problems.push(`a row of ${row.length}, the page chose ${m.cols} columns`);
+    const left = Math.min(...row.map((tile) => tile.left)) - m.box.left, right = m.box.left + m.box.width - Math.max(...row.map((tile) => tile.left + tile.width));
+    if (Math.abs(left - right) > 2) problems.push(`a row is not centred (${Math.round(left)} / ${Math.round(right)})`);
+  }
+  if (m.scrolls) problems.push("the people's area scrolls");
+  // Zoom's video-player-container writes display: block on itself (round 18f): the gallery stays.
+  const block = await page.evaluate(() => {
+    const container = document.querySelector('.room2-videos-host > *');
+    const before = [...container.querySelectorAll('.classroom-media-tile')].map((tile) => Math.round(tile.getBoundingClientRect().left));
+    container.style.display = 'block';
+    const display = getComputedStyle(container).display;
+    const after = [...container.querySelectorAll('.classroom-media-tile')].map((tile) => Math.round(tile.getBoundingClientRect().left));
+    container.style.removeProperty('display');
+    return { display, same: before.join() === after.join() };
+  });
+  if (block.display !== 'flex' || !block.same) problems.push(`with Zoom's display: block the container is ${block.display}${block.same ? '' : ', tiles moved'}`);
+  report.gallery = [...(report.gallery ?? []), { ...result, problems }];
+  console.log(`GALLERY ${name}: ${m.tiles.length} people, ${m.cols} × ${m.rows}, tile ${result.tile}px (before ${result.beforeTile}px)`);
+  if (problems.length) {
+    report.layoutProblems.push({ name: `${name}-gallery`, problems });
+    console.log(`GALLERY ${name}: ${problems.join('; ')}`);
+    if (!soft) throw new Error(`${name} gallery: ${problems.join('; ')}`);
+  }
+}
+// 2026-12-03 (the teacher, through the user: a sharer saw their own share small, not as the others see
+// it): the sharer's own picture fills the stage, kept whole; 「縮小預覽」 makes it small again; while
+// marking, its box keeps the picture's own shape inside the stage. The stand-in draws no picture of its
+// own, so this puts one where Zoom puts it (a <video> in .classroom-zoom-own-share; here a 4:3 test
+// picture, 1024 × 768) and measures it, then takes it away.
+async function ownSharePicture(page, name) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const room = page.locator('.room2'), toggle = page.locator('[data-own-share-toggle]');
+  await expect(room).toHaveAttribute('data-own-share', 'large');
+  await expect(toggle).toHaveAccessibleName('縮小預覽');
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024; canvas.height = 768;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#2c3e50'; pen.fillRect(0, 0, 1024, 768);
+    pen.fillStyle = '#e67e22'; pen.fillRect(64, 64, 896, 640);
+    const stream = canvas.captureStream(5);
+    const box = document.createElement('div');
+    box.className = 'classroom-zoom-own-share';
+    const video = document.createElement('video');
+    video.muted = true; video.autoplay = true; video.playsInline = true; video.srcObject = stream;
+    box.append(video);
+    document.querySelector('.room2-stage .classroom-vendor-stage').append(box);
+    window.__ownShare = { stream, box, video };
+    await new Promise((resolve) => {
+      if (video.videoWidth) { resolve(); return; }
+      video.addEventListener('loadedmetadata', () => resolve(), { once: true });
+      setTimeout(resolve, 3000);
+    });
+  });
+  const read = () => page.evaluate(() => {
+    const { box, video } = window.__ownShare;
+    const r = (element) => { const rect = element.getBoundingClientRect(); return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }; };
+    return { box: r(box), stage: r(box.parentElement), video: r(video), fit: getComputedStyle(video).objectFit, picture: [video.videoWidth, video.videoHeight] };
+  });
+  const problems = [];
+  const near = (a, b) => Math.abs(a - b) <= 1.5;
+  const large = await read();
+  await shot(page, `${name}-own-large`);
+  if (large.picture[0] !== 1024) problems.push(`the test picture did not play (${large.picture.join('x')})`);
+  if (!near(large.box.width, large.stage.width) || !near(large.box.height, large.stage.height)) problems.push(`large: the picture's box ${Math.round(large.box.width)}x${Math.round(large.box.height)} is not the stage's ${Math.round(large.stage.width)}x${Math.round(large.stage.height)}`);
+  if (!near(large.video.width, large.box.width) || !near(large.video.height, large.box.height) || large.fit !== 'contain') problems.push(`large: the picture ${Math.round(large.video.width)}x${Math.round(large.video.height)} (${large.fit}) does not fill its box whole`);
+  await toggle.click();
+  await expect(room).toHaveAttribute('data-own-share', 'small');
+  await expect(toggle).toHaveAccessibleName('放大預覽');
+  const small = await read();
+  await shot(page, `${name}-own-small`);
+  if (small.video.width > 421 || !near(small.video.height, small.video.width * 0.75) || small.fit !== 'fill') problems.push(`small: the picture is ${Math.round(small.video.width)}x${Math.round(small.video.height)} (${small.fit})`);
+  await toggle.click();
+  await expect(room).toHaveAttribute('data-own-share', 'large');
+  // Marking: the box in the picture's own shape (4:3), as large as fits, never past the stage.
+  await page.evaluate(() => window.__ownShare.box.setAttribute('data-marking', ''));
+  const marking = await read();
+  const fits = Math.min(marking.box.width, marking.box.height / 0.75, 1024);
+  if (!near(marking.video.width, fits) || !near(marking.video.height, fits * 0.75)) problems.push(`marking: the picture is ${Math.round(marking.video.width)}x${Math.round(marking.video.height)}, expected ${Math.round(fits)}x${Math.round(fits * 0.75)}`);
+  await page.evaluate(() => {
+    const { stream, box } = window.__ownShare;
+    box.remove();
+    stream.getTracks().forEach((track) => track.stop());
+    delete window.__ownShare;
+  });
+  report.ownShare = [...(report.ownShare ?? []), { name, stage: [Math.round(large.stage.width), Math.round(large.stage.height)], large: [Math.round(large.video.width), Math.round(large.video.height)], small: [Math.round(small.video.width), Math.round(small.video.height)], marking: [Math.round(marking.video.width), Math.round(marking.video.height)], problems }];
+  if (problems.length) {
+    report.layoutProblems.push({ name: `${name}-own-share`, problems });
+    console.log(`OWN-SHARE ${name}: ${problems.join('; ')}`);
+    if (!soft) throw new Error(`${name} own share: ${problems.join('; ')}`);
+  }
+}
 const simulate = async (page, scenario) => {
   const panel = page.locator('details.classroom-room-simulator');
   if (!(await panel.evaluate(element => element.open))) await panel.locator('summary').click();
@@ -217,8 +350,13 @@ try {
     const page = watch(await (await context(DEVICES.computer, [1440, 900])).newPage(), 'student-computer');
     await enter(page, lesson.link);
     await page.getByRole('button', { name: /^攝影機：/ }).click();
+    // 2026-12-03 (the user, with the teacher): while nobody else is here, whom to ask.
+    await expect(page.locator('.room2-waiting [data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。');
     await simulate(page, '對方進入');
+    await expect(page.locator('.room2-waiting')).toHaveCount(0);
     await expect(page.locator('.room2')).toHaveAttribute('data-mode', 'people');
+    // Two people: no gallery (the other person large, this page's own small in the corner, as before).
+    expect(await page.locator('.room2').getAttribute('data-gallery-cols')).toBeNull();
     await layout(page, 'student-1440-people');
     await fills(page, 'student-1440-people');
     // Round 18f: the test site's video check (this computer counts as the test site): it lists each
@@ -255,6 +393,9 @@ try {
     await simulate(page, '對方分享畫面');
     await expect(page.locator('.room2')).toHaveAttribute('data-mode', 'share');
     await expect(page.locator('.room2-stage-label')).toHaveText('分享的畫面');
+    // Someone else's share: no "smaller preview" here (that is the sharer's own picture).
+    await expect(page.locator('[data-own-share-toggle]')).toHaveCount(0);
+    expect(await page.locator('.room2').getAttribute('data-own-share')).toBeNull();
     for (const size of DEVICES.computer.sizes) {
       await page.setViewportSize({ width: size[0], height: size[1] });
       await layout(page, `student-${size[0]}-share`, { material: true });
@@ -556,6 +697,7 @@ try {
     await expect(share).toHaveAttribute('aria-pressed', 'true');
     await expect(share).toHaveAccessibleName('停止分享畫面');
     await expect(page.locator('.room2-stage-label')).toHaveText('你正在分享畫面');
+    await ownSharePicture(page, 'tutor-1440-share');
     await layout(page, 'tutor-1440-share', { material: true });
     // Zoom opens no whiteboard during a screen share (its error 8002). The tutor's own share is
     // stopped first, so one press opens the board (2026-11-19; before, the press was refused).
@@ -644,6 +786,13 @@ try {
     await simulate(page, '5 位測試學生進入');
     await expect(page.locator('.classroom-media-tile')).toHaveCount(7);
     await expect(page.locator('[data-headcount]')).toHaveCount(0);
+    // 2026-12-03 (the user: three or more people became small tiles in one thin row): the gallery, on
+    // both computer sizes.
+    await expect(page.locator('.room2')).toHaveAttribute('data-mode', 'people');
+    await gallery(page, 'tutor-1440-group');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await gallery(page, 'tutor-1280-group');
+    await page.setViewportSize({ width: 1440, height: 900 });
     await simulate(page, '學生舉手');
     const notice = page.locator('.room2-notice');
     await expect(notice).toContainText('學生 舉手了');
@@ -655,6 +804,8 @@ try {
     const hands = page.locator('.classroom-room-hands');
     await expect(hands.getByRole('button', { name: '放下學生的手', exact: true })).toBeVisible();
     await layout(page, 'tutor-1440-group-people-panel');
+    // A panel open beside the people: the gallery follows the narrower box.
+    await gallery(page, 'tutor-1440-group-people-panel');
     await hands.getByRole('button', { name: '放下學生的手', exact: true }).click();
     await expect(page.locator('[data-hands-chip]')).toHaveCount(0);
     // Enlarging a person is on this page only, and a tile says who is talking.
@@ -662,6 +813,8 @@ try {
     await tile.hover();
     await tile.getByRole('button', { name: '放大 學生 TEST-S03' }).click();
     await expect(tile).toHaveAttribute('data-spotlight', '');
+    // Someone enlarged: that layout stays as it was (no gallery).
+    expect(await page.locator('.room2').getAttribute('data-gallery-cols')).toBeNull();
     await simulate(page, '對方說話');
     await expect(page.locator('.classroom-media-tile[data-person="remote"]')).toHaveAttribute('data-speaking', '');
     await page.getByRole('button', { name: /^關閉參與者/ }).click();

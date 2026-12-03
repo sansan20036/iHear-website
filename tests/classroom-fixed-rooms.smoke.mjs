@@ -150,6 +150,8 @@ try {
     // 2026-12-02 (the user: 這應該不要顯示吧，刪掉): no note under the name that it "is not a sign-in".
     await expect(kyle.getByText('不是登入')).toHaveCount(0);
     await expect(kyle.locator('.classroom-join-note')).toHaveCount(0);
+    // 2026-12-03 (the user, with the teacher): whom to ask, one plain line on every step of the door.
+    await expect(kyle.locator('[data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。');
     await shot(kyle, 'r2-door');
     // A Chinese name is refused at the door now, with the reason (the 400 it gets is expected here).
     refusingName = true;
@@ -160,6 +162,7 @@ try {
     await kyle.getByLabel(/Your English Name/).fill('  Kyle ');
     await kyle.getByRole('button', { name: '進入教室' }).click();
     await expect(kyle.locator('[data-room-waiting]')).toBeVisible();
+    await expect(kyle.locator('[data-room-help]')).toBeVisible();
     await shot(kyle, 'r2-waiting');
     await expect(roomCard().locator('[data-waiting-person="Kyle"]')).toBeVisible();
     // A reload keeps waiting with the same request, never a second one.
@@ -323,6 +326,7 @@ try {
     await expect(waiting).toBeVisible();
     await waiting.getByRole('button', { name: '不讓他進入' }).click();
     await expect(other.locator('[data-room-final]')).toHaveText('老師沒有讓你進入這間教室。如果有問題，請聯絡老師。');
+    await expect(other.locator('[data-room-help]')).toBeVisible();
     await expect(roomCard().locator('[data-in-room-person]')).toHaveCount(1);
   });
 
