@@ -238,9 +238,12 @@ describe("the people view on a computer: the columns that make the tiles largest
 // sharer's own picture, large unless made small.
 describe("the help line and the sharer's preview, in three languages", () => {
   test("HELP-1: the door and the classroom say the same line, each language in its own script", () => {
-    expect(roomCopy.zhHant.helpContact).toBe("有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。");
-    expect(roomCopy.zhHans.helpContact).toBe("有问题请联系 iHear Team（短信、LINE、WeChat 等）。");
-    expect(roomCopy.en.helpContact).toBe("Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.).");
+    // The contact details themselves are in each class notice (the teacher, 12/03): the line points there.
+    expect(roomCopy.zhHant.helpContact).toBe("有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等），聯絡方式詳見上課通知。");
+    expect(roomCopy.zhHans.helpContact).toBe("有问题请联系 iHear Team（短信、LINE、WeChat 等），联系方式详见上课通知。");
+    expect(roomCopy.en.helpContact).toBe("Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.). The contact details are in your class notice.");
+    // No address of any kind on the page: no email, no phone number, no link.
+    for (const locale of ["en", "zhHant", "zhHans"]) expect(roomCopy[locale].helpContact, locale).not.toMatch(/@|https?:|\d{3}/);
     for (const locale of ["en", "zhHant", "zhHans"]) expect(ROOM_COPY[locale].help, locale).toBe(roomCopy[locale].helpContact);
   });
 
@@ -250,7 +253,7 @@ describe("the help line and the sharer's preview, in three languages", () => {
     expect([roomCopy.en.ownShareSmaller, roomCopy.en.ownShareLarger]).toEqual(["Smaller preview", "Larger preview"]);
     const words = (locale) => [roomCopy[locale].ownShareSmaller, roomCopy[locale].ownShareLarger, roomCopy[locale].ownShareTip, roomCopy[locale].helpContact].join(" ");
     expect(words("en")).not.toMatch(/\p{Script=Han}/u);
-    expect(words("zhHant")).not.toMatch(/[览缩预览联系请题问个屏复简]/u);
-    expect(words("zhHans")).not.toMatch(/[覽縮預聯絡請題問個螢複簡]/u);
+    expect(words("zhHant")).not.toMatch(/[览缩预览联系请题问个屏复简详见课]/u);
+    expect(words("zhHans")).not.toMatch(/[覽縮預聯絡請題問個螢複簡詳見課]/u);
   });
 });

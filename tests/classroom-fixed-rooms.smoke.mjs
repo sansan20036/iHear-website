@@ -151,8 +151,25 @@ try {
     await expect(kyle.getByText('不是登入')).toHaveCount(0);
     await expect(kyle.locator('.classroom-join-note')).toHaveCount(0);
     // 2026-12-03 (the user, with the teacher): whom to ask, one plain line on every step of the door.
-    await expect(kyle.locator('[data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。');
+    await expect(kyle.locator('[data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等），聯絡方式詳見上課通知。');
     await shot(kyle, 'r2-door');
+    // 2026-12-04: the line wraps after its punctuation, never inside 聯絡方式 (keep-all), here and on a phone.
+    const wordLines = () => kyle.locator('[data-room-help]').evaluate((element) => {
+      const text = element.firstChild, at = text.data.indexOf('聯絡方式'), range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 4);
+      const style = getComputedStyle(element);
+      const inner = element.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.borderTopWidth);
+      return { tops: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size, lines: Math.round(inner / parseFloat(style.lineHeight)) };
+    });
+    const doorSize = kyle.viewportSize() ?? { width: 1280, height: 900 };
+    for (const width of [doorSize.width, 360, 320]) {
+      await kyle.setViewportSize({ width, height: doorSize.height });
+      const measured = await wordLines();
+      expect(measured.tops, `聯絡方式 on one line at ${width}px (${measured.lines} lines)`).toBe(1);
+      if (width === 360) await shot(kyle, 'r2-door-360');
+    }
+    await kyle.setViewportSize(doorSize);
     // A Chinese name is refused at the door now, with the reason (the 400 it gets is expected here).
     refusingName = true;
     await kyle.getByLabel(/Your English Name/).fill('小明');
