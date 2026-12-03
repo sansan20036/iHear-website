@@ -13,6 +13,10 @@ const { sendNotice, idempotencyKeyOf, RETRY_AFTER_MS } = await import("../../lib
 const { mailSettings, noticeRecipients } = await import("../../lib/recording-watch/switches.mjs");
 const { ENV, T, iso, STUDENTS, lessonAt, fileRow, anomaly, classroomOf, mailService, driveOf } = await import("./fakes.mjs");
 const { STORE_CONTRACT } = await import("./store-contract.mjs");
+const { threeWatchesAtOnce } = await import("./scenarios.mjs");
+
+// A failed filing no retry can help (the file is gone from Zoom): told after the usual 15 minutes.
+const goneFromZoom = () => fileRow("F1", "L1", "FAILED", { job: { status: "dead", attempts: 1, error: "VENDOR_FILE_GONE: Zoom answered 404", blockedReason: null } });
 
 function watch({ classroom, outbox, mail, now, env = ENV, drive = null, driveView = null, workerId = "w1", isDeleted } = {}) {
   return runRecordingWatch({ classroom, outbox, drive, driveView, roomName: async lesson => lesson.room, ...(isDeleted ? { isDeleted } : {}), now, env, fetchImpl: mail.fetchImpl, workerId });
@@ -50,7 +54,7 @@ describe("recording watch: switch and settings", () => {
 
 describe("recording watch: problems the overview marks as errors", () => {
   test("RW-3: told once, after 15 minutes, whatever the number of watches at the same moment and after", async () => {
-    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
+    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], rows: [goneFromZoom()], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
     const outbox = createMemoryStore();
     const mail = mailService();
     expect((await watch({ classroom, outbox, mail, now: T + 14 * MINUTE_MS })).queued).toBe(0);
@@ -67,6 +71,7 @@ describe("recording watch: problems the overview marks as errors", () => {
     expect(email.subject).toBe("[iHear 線上教室] Room2：歸檔失敗");
     expect(email.text).toContain("教室：Room2");
     expect(email.text).toContain(`上課時間：${lessonTimes(T - 2 * HOUR_MS, T)}`);
+    expect(email.text).toContain("原因：視訊服務上已沒有這個錄影檔");
     expect(email.text).toContain("網站的自動再試已經用完或幫不上忙");
     expect(email.text).not.toContain("重新歸檔");
     noPrivateWords(email.subject + email.text);
@@ -74,7 +79,8 @@ describe("recording watch: problems the overview marks as errors", () => {
   });
 
   test("RW-4: an answer lost after the service accepted the e-mail: sent again under the same key, delivered once", async () => {
-    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], anomalies: [anomaly("L1", "FILING_BLOCKED", T)] });
+    const paused = fileRow("F1", "L1", "PENDING", { job: { status: "blocked", attempts: 1, error: null, blockedReason: "DRIVE_QUOTA" } });
+    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], rows: [paused], anomalies: [anomaly("L1", "FILING_BLOCKED", T)] });
     const outbox = createMemoryStore();
     const mail = mailService();
     mail.script.push({ loseAnswer: true });
@@ -221,6 +227,39 @@ describe("recording watch: a failed filing is told once the automatic retries ca
     expect(byRoom["[iHear 線上教室] Room3：歸檔暫停（需管理員處理）"]).toContain("原因：雲端硬碟空間不足");
     for (const email of mail.deliveries) noPrivateWords(email.subject + email.text);
   });
+
+  test("RW-23: a filing problem the overview has not caught up with yet is not told: filed again since, or no longer paused", async () => {
+    // The overview's problems are brought up to date by the tick; the recordings, read now, say otherwise.
+    const start = Date.UTC(2026, 11, 3, 14, 0);
+    const opened = start + 3 * HOUR_MS;
+    const lessons = [lessonAt("L1", "Room2", start), lessonAt("L2", "Room3", start), lessonAt("L3", "Room4", start)];
+    const rows = [
+      // L1: failed, then filed again (by a retry the overview has not seen yet).
+      fileRow("F1", "L1", "PENDING", { job: { status: "pending", attempts: 0, error: null, blockedReason: null } }),
+      // L2: was paused, now filed.
+      fileRow("F2", "L2", "STORED", { driveFileId: "D2" }),
+      // L3: failed, as read now: told as usual.
+      fileRow("F3", "L3", "FAILED", { job: { status: "dead", attempts: 1, error: "VENDOR_FILE_GONE: Zoom answered 404", blockedReason: null } }),
+    ];
+    const classroom = classroomOf({ lessons, rows, anomalies: [anomaly("L1", "FILING_FAILED", opened), anomaly("L2", "FILING_BLOCKED", opened), anomaly("L3", "FILING_FAILED", opened)] });
+    const mail = mailService();
+    // 2026-12-04 09:05 in Taipei: the notices and the day's summary are all due.
+    await watch({ classroom, outbox: createMemoryStore(), mail, now: Date.UTC(2026, 11, 4, 1, 5) });
+    expect(mail.deliveries.map(email => email.key).sort()).toEqual([idempotencyKeyOf(`anomaly:L3:FILING_FAILED:${opened}`), idempotencyKeyOf("summary:2026-12-04")].sort());
+    const summary = mail.deliveries.find(email => email.key === idempotencyKeyOf("summary:2026-12-04"));
+    expect(summary.subject).toBe("iHear 線上教室每日摘要 12/04：有 1 堂課的錄影要處理");
+    expect(summary.text).toMatch(/Room4｜[^\n]*：歸檔失敗/);
+    expect(summary.text).not.toMatch(/Room2｜[^\n]*：歸檔/);
+    expect(summary.text).not.toMatch(/Room3｜[^\n]*：歸檔/);
+  });
+});
+
+describe("recording watch: three whole watches at once (the same scenario as PG-6 on PostgreSQL)", () => {
+  test("RW-22: one retry taken, each e-mail queued and sent once, and nothing new from a later watch", async () => {
+    const outbox = createMemoryStore();
+    const { counts } = await threeWatchesAtOnce({ outboxes: [outbox, outbox, outbox], later: outbox });
+    expect(counts).toEqual({ pending: 0, sending: 0, sent: 2, dead: 0 });
+  });
 });
 
 describe("recording watch: the daily look at the filed copies", () => {
@@ -353,7 +392,7 @@ describe("recording watch: the daily summary", () => {
     const outbox = createMemoryStore();
     const mail = mailService();
     const now = Date.UTC(2026, 11, 4, 1, 5);
-    // The automatic retry is taken by this pass; the summary is written after it.
+    // The three automatic retries were taken earlier: none is left for this pass.
     await outbox.takeAutoRetry({ id: "F1", expected: 0, now: now - 7 * HOUR_MS, minGapMs: AUTO_RETRY.gapMs });
     await outbox.takeAutoRetry({ id: "F1", expected: 1, now: now - HOUR_MS, minGapMs: 0 });
     await outbox.takeAutoRetry({ id: "F1", expected: 2, now: now - HOUR_MS, minGapMs: 0 });
@@ -406,7 +445,7 @@ describe("recording watch: sending", () => {
 
   test("RW-17: retries wait longer each time and stop within 8 hours (well inside the 24 hours the service remembers a key)", async () => {
     expect(RETRY_AFTER_MS.reduce((sum, wait) => sum + wait, 0)).toBeLessThan(8 * HOUR_MS);
-    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
+    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], rows: [goneFromZoom()], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
     const outbox = createMemoryStore();
     const service = mailService();
     let now = T + HOUR_MS;
@@ -424,7 +463,7 @@ describe("recording watch: sending", () => {
   });
 
   test("RW-18: without the mail settings the notices wait (the answer names the missing setting, never a value); later they go; after two days they lapse", async () => {
-    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
+    const classroom = classroomOf({ lessons: [lessonAt("L1", "Room2", T - 2 * HOUR_MS)], rows: [goneFromZoom()], anomalies: [anomaly("L1", "FILING_FAILED", T)] });
     const outbox = createMemoryStore();
     const service = mailService();
     const waiting = await watch({ classroom, outbox, mail: service, now: T + HOUR_MS, env: { ...ENV, CLASSROOM_NOTICE_TO: "" } });

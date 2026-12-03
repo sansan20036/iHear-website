@@ -21,10 +21,9 @@ import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 
 import { HOUR_MS, MINUTE_MS } from '../../lib/recording-watch/plan.mjs';
-import { idempotencyKeyOf } from '../../lib/recording-watch/send.mjs';
 import { createPostgresStore } from '../../lib/recording-watch/store-postgres.mjs';
-import { runRecordingWatch } from '../../lib/recording-watch/watch.mjs';
-import { ENV, T, anomaly, classroomOf, fileRow, lessonAt, mailService } from './fakes.mjs';
+import { T } from './fakes.mjs';
+import { threeWatchesAtOnce } from './scenarios.mjs';
 import { STORE_CONTRACT } from './store-contract.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -173,29 +172,11 @@ if (!viaDocker && !givenUrl) {
     }
   });
 
+  // The same scenario runs on one store in memory as RW-22 (watch.test.mjs), so its expectations
+  // are checked on every run, not only here.
   withSeveral('PG-6: three whole watches at once on three connections: one e-mail per notice, one requeue', async () => {
     await empty();
-    const start = Date.UTC(2026, 11, 3, 14, 0);
-    const classroom = classroomOf({
-      lessons: [lessonAt('L1', 'Room2', start)],
-      rows: [fileRow('F1', 'L1', 'FAILED', { job: { status: 'dead', attempts: 5, error: 'TRANSIENT: busy', blockedReason: null } })],
-      anomalies: [anomaly('L1', 'FILING_FAILED', start + 3 * HOUR_MS)],
-    });
-    const mail = mailService();
-    // 2026-12-04 09:05 in Taipei: the first notice and the day's summary are both due.
-    const now = Date.UTC(2026, 11, 4, 1, 5);
-    const results = await Promise.all([connect(), connect(), connect()].map((client, index) => runRecordingWatch({
-      classroom, outbox: createPostgresStore(client), roomName: async lesson => lesson.room, now, env: ENV, fetchImpl: mail.fetchImpl, workerId: `w${index}`,
-    })));
-    assert.equal(results.reduce((sum, result) => sum + result.autoRetried, 0), 1);
-    assert.equal(classroom.requeues.length, 1);
-    assert.equal(results.reduce((sum, result) => sum + result.queued, 0), 2);
-    assert.equal(results.reduce((sum, result) => sum + result.sent, 0), 2);
-    assert.deepEqual(mail.deliveries.map(email => email.key).sort(), [idempotencyKeyOf(`anomaly:L1:FILING_FAILED:${start + 3 * HOUR_MS}`), idempotencyKeyOf('summary:2026-12-04')].sort());
-    assert.deepEqual(await createPostgresStore(sql).counts(), { pending: 0, sending: 0, sent: 2, dead: 0 });
-    // Once more, later the same day: nothing new.
-    const again = await runRecordingWatch({ classroom, outbox: createPostgresStore(sql), roomName: async lesson => lesson.room, now: now + 10 * MINUTE_MS, env: ENV, fetchImpl: mail.fetchImpl, workerId: 'w9' });
-    assert.deepEqual([again.queued, again.sent, again.autoRetried], [0, 0, 0]);
-    assert.equal(mail.deliveries.length, 2);
+    const { counts } = await threeWatchesAtOnce({ outboxes: [connect(), connect(), connect()].map(client => createPostgresStore(client)), later: createPostgresStore(sql) });
+    assert.deepEqual(counts, { pending: 0, sending: 0, sent: 2, dead: 0 });
   });
 }
