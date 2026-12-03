@@ -203,6 +203,7 @@ export default function RoomDoor({ roomId }: { roomId: string }) {
         )}
         {phase === "admitted" && <p className="classroom-room-note" role="status" data-room-admitted>{text.admitted}</p>}
         {phase === "done" && <p className="classroom-room-problem" role="alert" data-room-final>{final}</p>}
+        <p className="classroom-join-help" data-room-help>{text.help}</p>
       </section>
     </main>
   );
