@@ -13,7 +13,7 @@ import {
 import { classroomDeviceOf, deviceLimits, type CapabilityName, type ClassroomDevice } from "../../../lib/classroom-capabilities";
 import { entryEndedBy, reasonShown, rejoinRoom, requestJoin, type JoinedSession } from "../../../lib/classroom-join-client";
 import { browserClassroomLocale, CLASSROOM_LOCALES, htmlLangOf, intlLocaleOf, LOCALE_NAMES, type ClassroomLocale } from "../../../lib/classroom-locale";
-import { connectionStep, devicesToOffer, soundOffered, HAND_NOTICE_MS, initialsOf, newHands, orderPeople, personLabel, spotlightOf, stageModeOf, stripPicks } from "../../../lib/classroom-room";
+import { connectionStep, devicesToOffer, galleryLayout, soundOffered, HAND_NOTICE_MS, initialsOf, newHands, orderPeople, personLabel, spotlightOf, stageModeOf, stripPicks } from "../../../lib/classroom-room";
 import { claimLessonTab, lessonTabName, type TabClaim } from "../../../lib/classroom-tab";
 import { roomCopy as copy, vendorCopy } from "./classroom-copy";
 import { RoomIcon, type RoomIconName } from "./classroom-icons";
@@ -327,6 +327,12 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const stageBox = useRef<HTMLElement | null>(null);
   const [stageFull, setStageFull] = useState(false);
   const videosHost = useRef<HTMLDivElement | null>(null);
+  // 2026-12-03 (the user: with three or more people the faces became small): the people's area and its
+  // size inside its padding, for a computer's gallery; and the sharer's own picture large (the
+  // teacher: the sharer should see what the others see) unless this person makes it small.
+  const [videosArea, setVideosArea] = useState<HTMLElement | null>(null);
+  const [peopleBox, setPeopleBox] = useState<{ width: number; height: number } | null>(null);
+  const [ownShareSmall, setOwnShareSmall] = useState(false);
   const strip = useRef<HTMLDivElement | null>(null);
   const moreButton = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement | null>(null);
@@ -803,6 +809,19 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
       observer?.disconnect();
     };
   }, [phase, people, panel, focus, tiles]);
+
+  // The people's area as it is now (2026-12-03), so a computer's gallery takes the columns that make
+  // the tiles largest in it (lib/classroom-room.ts galleryLayout; the stylesheet sizes the tiles).
+  useEffect(() => {
+    if (!videosArea || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = Math.round(entry.contentRect.width), height = Math.round(entry.contentRect.height);
+      setPeopleBox((current) => (current && current.width === width && current.height === height ? current : { width, height }));
+    });
+    observer.observe(videosArea);
+    return () => observer.disconnect();
+  }, [videosArea]);
 
   // Full screen where the browser allows it (not on iPhones), for the whole room.
   useEffect(() => {
@@ -1390,6 +1409,14 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const picks = stripLimit > 0 && people.length > stripLimit ? stripPicks(people, lastSpeaker, stripLimit, spotlight) : null;
   stripPicked.current = picks;
   const moreCount = hiddenInStrip + (picks ? people.length - picks.size : 0);
+  // 2026-12-03 (the user: three or more people became small tiles in one thin row): the people view
+  // lays them out in the columns that make them largest; the stylesheet uses it on computers only
+  // (1024 px and wider). Not while someone is enlarged (that layout stays as it was).
+  const gallery = shownMode === "people" && !spotlight && people.length >= 3 && peopleBox && peopleBox.width > 0 && peopleBox.height > 0
+    ? galleryLayout(people.length, peopleBox.width, peopleBox.height) : null;
+  // The sharer's own picture: large unless made small on this page; the button is not offered while
+  // marking (the marks keep the picture's own shape).
+  const sendingShare = media.share === "sending" && !boardOnStage;
   const zoomed = reading && shareZoom > 1;
   const roomName = roomLabel === "Lobby" ? (locale === "en" ? "Lobby" : "主會議室") : roomLabel;
   const headcount = blockMode && media.remote.others != null ? media.remote.others + 1 : null;
@@ -1454,8 +1481,9 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
       data-provider={provider} data-device={device} data-count={people.length} data-spot={spotlight ? "on" : "off"}
       data-reading={reading ? "on" : "off"} data-share-zoom={zoomed ? "zoomed" : "fit"} data-zoom-fill={fillOff ? "off" : "on"} data-strip={picks ? "short" : "all"}
       data-zoom-board={media.whiteboard !== "none" ? "on" : "off"}
+      data-gallery-cols={gallery?.cols} data-gallery-rows={gallery?.rows} data-own-share={sendingShare ? (ownShareSmall ? "small" : "large") : undefined}
       {...(roomBoard || roomChat || roomTurn ? { "data-room-channel": "", "data-you": channel.you ?? "", "data-stopped": channel.stopped ?? "", "data-online": String(channel.online), "data-room-board-shown": String(boardOnStage) } : {})}
-      style={reading ? ({ "--share-zoom": String(shareZoom) } as CSSProperties) : undefined}>
+      style={reading ? ({ "--share-zoom": String(shareZoom) } as CSSProperties) : gallery ? ({ "--gallery-cols": String(gallery.cols), "--gallery-rows": String(gallery.rows) } as CSSProperties) : undefined}>
       <div className="room2-shell">
         <header className="room2-top">
           <div className="room2-brand">
@@ -1571,6 +1599,12 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                     <button type="button" className="room2-stage-tool" aria-label={text.zoomIn} disabled={shareZoom >= SHARE_ZOOMS[SHARE_ZOOMS.length - 1]} onClick={() => setShareZoom((value) => stepZoom(value, 1))}>+</button>
                   </div>
                 )}
+                {sendingShare && media.marks !== "on" && (
+                  <button type="button" className="room2-stage-tool" data-own-share-toggle aria-label={ownShareSmall ? text.ownShareLarger : text.ownShareSmaller} title={text.ownShareTip}
+                    onClick={() => setOwnShareSmall((small) => !small)}>
+                    <RoomIcon name={ownShareSmall ? "enlarge" : "shrink"} /><span>{ownShareSmall ? text.ownShareLarger : text.ownShareSmaller}</span>
+                  </button>
+                )}
                 {canFullscreen && (mode === "share" || mode === "board") && (
                   <button type="button" className="room2-stage-tool" data-stage-fullscreen aria-pressed={stageFull} aria-label={stageFull ? text.materialFullscreenExit : text.materialFullscreen} onClick={() => void toggleStageFullscreen()}>
                     <RoomIcon name={stageFull ? "fullscreen-exit" : "fullscreen"} /><span>{stageFull ? text.materialFullscreenExit : text.materialFullscreen}</span>
@@ -1629,7 +1663,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
           </section>
 
           {!lcic && (
-            <section className="room2-videos classroom-room-stage" aria-label={text.stage}>
+            <section className="room2-videos classroom-room-stage" ref={setVideosArea} aria-label={text.stage}>
               <div className="room2-strip" ref={strip}>
                 <div className="room2-videos-host" ref={videosHost} />
               </div>
@@ -1637,6 +1671,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 <p className="room2-waiting">
                   {media.remote.seen ? text.otherLeft : text.waitingOther}
                   {simulator && <span className="classroom-room-tile-sub"> {text.syntheticOther}</span>}
+                  {/* 2026-12-03 (the user, with the teacher: no particular person to call, a plain line). */}
+                  <span className="room2-waiting-help" data-room-help>{text.helpContact}</span>
                 </p>
               )}
               {moreCount > 0 && (
