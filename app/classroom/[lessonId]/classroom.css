@@ -151,8 +151,14 @@
 .room2 .classroom-zoom-share { width: 100%; height: 100%; display: grid; place-items: center; }
 .room2 .classroom-zoom-share video-player { width: 100%; height: 100%; display: block; background: #0b1630; border-radius: 12px; }
 .room2 .classroom-zoom-whiteboard { width: 100%; height: 100%; min-height: 0; border-radius: 12px; overflow: hidden; background: #fff; }
-.room2 .classroom-zoom-own-share { display: grid; place-items: center; gap: 8px; }
-.room2 .classroom-zoom-own-share video, .room2 .classroom-zoom-own-share canvas { width: min(420px, 100%); border-radius: 10px; opacity: .9; }
+/* 2026-12-03 (the teacher, through the user: a sharer saw their own share small, not as the others see
+   it): the sharer's own picture fills the stage, kept whole (contain). 「縮小預覽」 brings back the small
+   one (data-own-share="small"), which also stops the picture repeating inside itself when the whole
+   screen is shared. The box is a size container, so the picture is sized from the stage, never the
+   stage from the picture. While marking, the picture's box keeps its own shape (further below). */
+.room2 .classroom-zoom-own-share { display: grid; place-items: center; gap: 8px; width: 100%; height: 100%; min-height: 0; container-type: size; }
+.room2 .classroom-zoom-own-share video, .room2 .classroom-zoom-own-share canvas { width: 100cqw; height: 100cqh; object-fit: contain; border-radius: 10px; }
+.room2[data-own-share="small"] .classroom-zoom-own-share video, .room2[data-own-share="small"] .classroom-zoom-own-share canvas { width: min(420px, 100%); height: auto; object-fit: fill; opacity: .9; }
 .room2 .classroom-lcic-frame { display: block; width: 100%; height: 100%; min-height: 60vh; border: 0; border-radius: 12px; background: #f4f6fb; }
 .room2-simulated { margin: 0; align-self: stretch; display: grid; place-items: center; padding: 24px; border-radius: 14px; border: 2px dashed var(--room-orange); background: #fffaf3; color: var(--room-accent); font-weight: 800; text-align: center; line-height: 1.6; }
 
@@ -177,6 +183,19 @@
 /* Share or whiteboard with a panel open: the people in one row that scrolls sideways. */
 .room2:is([data-mode="share"], [data-mode="board"]):not([data-panel="none"]) .room2-videos-host > * { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 164px; }
 .room2[data-focus="on"]:not([data-mode="people"]) .room2-videos-host > * { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 150px; }
+/* 2026-12-03 (the user: with three or more people the faces became small, in one thin row): on a computer
+   the people view takes the columns that make the tiles largest (classroom-entry.tsx works them out from
+   the people's box: lib/classroom-room.ts galleryLayout). Each tile is sized here from that box (100cqw ×
+   100cqh of .room2-videos), 16:9, rows centred and an unfinished last row centred too. The pixel spared
+   on each side keeps a rounding from wrapping a tile or scrolling. Tablets and phones keep their rules. */
+@media (min-width: 1024px) {
+  .room2[data-mode="people"][data-gallery-cols] .room2-videos-host > :not([hidden]) {
+    --gallery-tile: min(calc((100cqw - (var(--gallery-cols) - 1) * 10px) / var(--gallery-cols) - 1px), calc((100cqh - 2px - (var(--gallery-rows) - 1) * 10px) / var(--gallery-rows) * 16 / 9));
+    display: flex !important; flex-wrap: wrap; justify-content: center; align-content: center; align-items: flex-start; gap: 10px;
+    width: calc(var(--gallery-cols) * var(--gallery-tile) + (var(--gallery-cols) - 1) * 10px + 1px); max-width: 100%; margin-inline: auto; min-height: 100cqh;
+  }
+  .room2[data-mode="people"][data-gallery-cols] .room2-videos-host > :not([hidden]) > .classroom-media-tile { flex: 0 0 var(--gallery-tile); width: var(--gallery-tile); }
+}
 
 .classroom-media-tile { position: relative; container-type: size; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: linear-gradient(140deg, #34508f, #1d2c55); }
 .classroom-media-tile.self { background: linear-gradient(140deg, #3f8c8c, #24566a); order: 5; }
@@ -252,6 +271,8 @@
   .room2-spot { top: 5px; bottom: auto; right: 5px; width: 28px; height: 28px; }
 }
 .room2-waiting { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; width: max-content; max-width: calc(100% - 28px); margin: 0; padding: 8px 14px; border-radius: 12px; background: rgba(255, 255, 255, .94); color: var(--room-ink); font-size: 14px; font-weight: 700; text-align: center; }
+/* 2026-12-03 (the user, with the teacher): whom to ask, under the waiting line, quieter. */
+.room2-waiting-help { display: block; margin-top: 4px; color: var(--room-muted); font-size: 13px; font-weight: 600; }
 .room2-videos .classroom-room-stage-note { position: absolute; top: 18px; left: 18px; z-index: 3; margin: 0; padding: 3px 10px; border-radius: 999px; background: rgba(10, 18, 40, .6); color: #dfe6f3; font-size: 12px; }
 .room2:not([data-mode="people"]) .room2-videos .classroom-room-stage-note { position: static; justify-self: start; margin-top: 6px; background: transparent; color: var(--room-muted); padding: 0; }
 .room2-more-chip { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 4; min-height: 38px; padding: 6px 14px; border: 0; border-radius: 999px; background: var(--room-accent); color: #fff; font: inherit; font-size: 13px; font-weight: 800; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); cursor: pointer; }
@@ -489,8 +510,10 @@ body:has(.classroom-room) > :is(.site-theme-trigger, .ihear-layout-trigger, .ihe
    (three on a short screen) so the whole set fits beside the picture. */
 .room2 .classroom-zoom-share, .room2 .classroom-zoom-own-share { position: relative; }
 .room2 .classroom-zoom-share video-player, .room2 .classroom-zoom-share canvas, .room2 .classroom-zoom-own-share video, .room2 .classroom-zoom-own-share canvas { padding: 0; border: 0; }
-/* While the sharer draws, their own picture is shown large enough to draw on. */
-.room2 .classroom-zoom-own-share[data-marking] video, .room2 .classroom-zoom-own-share[data-marking] canvas { width: 100%; opacity: 1; }
+/* While the sharer draws, their own picture is shown large enough to draw on, its box in the picture's
+   own shape (Zoom lays the marks over that box), as large as the stage allows (2026-12-03: the picture's
+   box is now the stage's size, so the width alone would push a tall picture past the stage). */
+.room2 .classroom-zoom-own-share[data-marking] video, .room2 .classroom-zoom-own-share[data-marking] canvas { width: auto; height: auto; max-width: 100cqw; max-height: 100cqh; object-fit: fill; opacity: 1; }
 .room2-annot { position: absolute; left: 18px; top: 64px; z-index: 5; display: grid; grid-template-columns: repeat(2, 36px); justify-items: center; gap: 3px; max-height: calc(100% - 80px); overflow-y: auto; padding: 6px; border-radius: 14px; background: rgba(16, 22, 40, .92); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
 .room2-annot[data-marks="off"] { grid-template-columns: auto; }
 .room2-annot-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #e8ecf6; font: 600 17px/1 system-ui, sans-serif; cursor: pointer; }
