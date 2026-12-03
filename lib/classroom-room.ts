@@ -106,3 +106,22 @@ export function stripPicks(people: readonly RoomPerson[], lastSpeaker: string | 
   for (const person of others) add(person.id);
   return picks;
 }
+
+// 2026-12-03 (the user: with three or more people in a room the faces became small, the tiles in one
+// thin row): on a computer the people view lays its tiles out in the number of columns that makes them
+// largest in the box the people have (width × height, without its padding), 16:9 each, `gap` pixels
+// apart. Near-equal sizes (within half a pixel) take the layout with fewer empty places, then the one
+// with fewer columns. An empty box (not measured yet) gives one column.
+export function galleryLayout(count: number, width: number, height: number, gap = 10, ratio = 16 / 9): { cols: number; rows: number; tile: number } {
+  const total = Math.max(1, Math.floor(count));
+  let best = { cols: 1, rows: total, tile: -1, empty: 0 };
+  for (let cols = 1; cols <= total; cols += 1) {
+    const rows = Math.ceil(total / cols);
+    const byWidth = (width - (cols - 1) * gap) / cols;
+    const byHeight = ((height - (rows - 1) * gap) / rows) * ratio;
+    const tile = Math.max(0, Math.min(byWidth, byHeight));
+    const empty = cols * rows - total;
+    if (tile > best.tile + 0.5 || (tile >= best.tile - 0.5 && empty < best.empty)) best = { cols, rows, tile, empty };
+  }
+  return { cols: best.cols, rows: best.rows, tile: Math.floor(best.tile) };
+}
