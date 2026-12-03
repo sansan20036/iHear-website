@@ -16,7 +16,7 @@ const { classroomStore } = await import("../lib/classroom-store");
 const { classroomDrive } = await import("../lib/classroom-drive");
 const { setSyntheticConsent, runClassroomTick } = await import("../lib/classroom-service");
 const rooms = await import("../lib/classroom-fixed-rooms");
-const { bulkRange, chunks, EXPORT_AT_ONCE, exportInParts, generationsOf, labelOf, labelsOfRange, linksCsv, linkStates, mergeMade, naturalByLabel, occupied, partOutcome, roomsToShow, rowsToExport, summaryOf } = await import("../app/admin/classrooms/rooms/room-links");
+const { bulkRange, chunks, EXPORT_AT_ONCE, exportInParts, generationsOf, labelOf, labelsOfRange, linksCsv, linkStates, mergeMade, naturalByLabel, occupied, partOutcome, roomsToShow, rowsToExport, summaryOf, tutorGenerationsOf, withoutTutorLink } = await import("../app/admin/classrooms/rooms/room-links");
 // @ts-ignore
 const { buildSessionTokenClaims, roomNameOf, signSessionToken } = await import("../tools/recording-pathway/classroom/eligibility.mjs");
 // @ts-ignore
@@ -61,10 +61,12 @@ const stateOf = async (roomId, asked, now = START) => (await rooms.requestStatus
 const view = (now = START) => rooms.fixedRoomsView({ store, now });
 const labelsNow = async () => (await view()).map(room => room.label);
 const everything = async () => JSON.stringify(await store.eventsFor(["FR-REGISTRY", ...(await view()).map(room => room.id)]));
+// Which of a room's links a request came by (2026-12-04): "tutor", or the room's own ("student").
+const viaOf = async (roomId, asked) => (await store.eventsFor([roomId])).find(event => event.type === "server.room_request" && event.requestId === asked.body.requestId)?.via ?? "student";
 
 describe("the fixed rooms in bulk", () => {
-  test("BR-1: off with the fixed rooms; an owner only; its own three actions, apart from a single room's", async () => {
-    expect(rooms.FIXED_ROOM_BULK_ACTIONS).toEqual(["create_many", "export_links", "set_recording_all"]);
+  test("BR-1: off with the fixed rooms; an owner only; its own four actions, apart from a single room's", async () => {
+    expect(rooms.FIXED_ROOM_BULK_ACTIONS).toEqual(["create_many", "export_links", "export_tutor_links", "set_recording_all"]);
     vi.stubEnv("CLASSROOM_FIXED_ROOMS", "");
     for (const action of rooms.FIXED_ROOM_BULK_ACTIONS) expect((await bulk(action, { labels: ["Off1"], on: false })).status, action).toBe(404);
     vi.stubEnv("CLASSROOM_FIXED_ROOMS", "on");
@@ -79,6 +81,7 @@ describe("the fixed rooms in bulk", () => {
 
   test("BR-2: with no room yet: nothing to give links for; every switch off is nothing to change", async () => {
     expect((await bulk("export_links")).body).toMatchObject({ ok: false, code: "NO_ROOMS" });
+    expect((await bulk("export_tutor_links")).body).toMatchObject({ ok: false, code: "NO_ROOMS" });
     expect((await bulk("set_recording_all", { on: false })).body).toEqual({ ok: true, recording: false, changed: [], unchanged: [], refused: [] });
   });
 
@@ -95,12 +98,23 @@ describe("the fixed rooms in bulk", () => {
       expect(room.id).toMatch(rooms.ROOM_ID);
       expect(LINK.exec(room.link)[1]).toBe(room.id);
     }
+    // 2026-12-04: each room's tutor link comes with it, once: its own room, a key of its own.
+    const tutorKeys = made.body.rooms.map(room => keyOf(room.tutorLink));
+    for (const room of made.body.rooms) expect(LINK.exec(room.tutorLink)[1]).toBe(room.id);
+    expect(new Set([...keys, ...tutorKeys]).size).toBe(24);
     const stored = await everything();
-    for (const key of keys) expect(stored).not.toContain(key);
+    for (const key of [...keys, ...tutorKeys]) expect(stored).not.toContain(key);
     // Each link opens its own room and no other.
     expect((await ask(ids[0], keys[0], "Kyle")).status).toBe(200);
     expect((await ask(ids[1], keys[0], "Kyle")).body.code).toBe("NOT_FOUND");
     expect((await ask(ids[11], keys[11], "Ann")).status).toBe(200);
+    // The tutor link opens its own room as the tutor link; the room's own link is the students'.
+    const byTutor = await ask(ids[2], tutorKeys[2], "Tess");
+    expect(byTutor.status).toBe(200);
+    expect(await viaOf(ids[2], byTutor)).toBe("tutor");
+    expect(await viaOf(ids[0], await ask(ids[0], keys[0], "Lou"))).toBe("student");
+    expect((await ask(ids[3], tutorKeys[2], "Tess")).body.code).toBe("NOT_FOUND");
+    expect((await view()).filter(room => /^Room\d+$/.test(room.label)).every(room => room.tutorLinkGeneration === 1)).toBe(true);
     // A prefix that ends with a space gives "Lab 1".
     const spaced = await bulk("create_many", { prefix: "Lab ", from: 1, to: 2 });
     expect(spaced.body.rooms.map(room => room.label)).toEqual(["Lab 1", "Lab 2"]);
@@ -177,6 +191,57 @@ describe("the fixed rooms in bulk", () => {
     expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" })));
     expect(labels.indexOf("Room2")).toBeLessThan(labels.indexOf("Room10"));
     expect(new Set(all.body.links.map(entry => keyOf(entry.link))).size).toBe(ids.length);
+  });
+
+  // 2026-12-04 (the user: two links per room, handed out apart, a column each in the teacher's list).
+  test("BR-21: every tutor link once more: each room named gets a new tutor link, the old one lets nobody new in, the room's own link and the people let in stay as they are, only hashes are kept; a room made before tutor links gets its first", async () => {
+    const made = (await bulk("create_many", { labels: ["Tut1", "Tut2", "Tut3"] })).body.rooms;
+    const [one, two, three] = made;
+    const inside = await ask(one.id, keyOf(one.tutorLink), "Tara");
+    expect((await manage("admit", { room: one.id, request: inside.body.requestId })).status).toBe(200);
+    const waiting = await ask(one.id, keyOf(one.tutorLink), "Uma");
+    const again = await bulk("export_tutor_links", { rooms: [one.id, two.id] }, { now: START + MIN });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ ok: true, failed: [], unknown: [], notAttempted: [] });
+    expect(again.body.links.map(entry => [entry.room, entry.label, entry.generation])).toEqual([[one.id, "Tut1", 2], [two.id, "Tut2", 2]]);
+    const fresh = Object.fromEntries(again.body.links.map(entry => [entry.room, keyOf(entry.link)]));
+    for (const entry of again.body.links) expect(LINK.exec(entry.link)[1]).toBe(entry.room);
+    expect(fresh[one.id]).not.toBe(keyOf(one.tutorLink));
+    // The old tutor link says it was replaced; the new one is a tutor link; the room not named keeps its own.
+    expect((await ask(one.id, keyOf(one.tutorLink), "Bo", START + 2 * MIN)).body.code).toBe("LINK_REPLACED");
+    expect((await ask(two.id, keyOf(two.tutorLink), "Bo", START + 2 * MIN)).body.code).toBe("LINK_REPLACED");
+    const byNew = await ask(one.id, fresh[one.id], "Bo", START + 2 * MIN);
+    expect(byNew.status).toBe(200);
+    expect(await viaOf(one.id, byNew)).toBe("tutor");
+    expect((await ask(three.id, keyOf(three.tutorLink), "Cy", START + 2 * MIN)).status).toBe(200);
+    // The rooms' own links still work, with the same version; a person let in stays; one waiting on
+    // the old tutor link must ask again.
+    for (const room of made) expect((await ask(room.id, keyOf(room.link), "Dee", START + 2 * MIN)).status, room.label).toBe(200);
+    expect(await stateOf(one.id, inside, START + 2 * MIN)).toBe("admitted");
+    expect(await stateOf(one.id, waiting, START + 2 * MIN)).toBe("replaced");
+    const versions = Object.fromEntries((await view(START + 2 * MIN)).map(room => [room.label, [room.linkGeneration, room.tutorLinkGeneration]]));
+    expect([versions.Tut1, versions.Tut2, versions.Tut3]).toEqual([[1, 2], [1, 2], [1, 1]]);
+    const stored = await everything();
+    for (const key of Object.values(fresh)) expect(stored).not.toContain(key);
+    // A wrong list is refused and replaces nothing; the same room twice is one room.
+    for (const wrong of [[], "FR-all", [one.id, 7], ["Tut1"], ["../etc"]]) expect((await bulk("export_tutor_links", { rooms: wrong })).body.code, JSON.stringify(wrong)).toBe("INVALID_BULK");
+    expect((await bulk("export_tutor_links", { rooms: [one.id, `FR-${"0".repeat(32)}`] })).body.code).toBe("NO_SUCH_ROOM");
+    expect(Object.fromEntries((await view(START + 2 * MIN)).map(room => [room.label, room.tutorLinkGeneration])).Tut1).toBe(2);
+    const twice = await bulk("export_tutor_links", { rooms: [three.id, three.id] }, { now: START + 3 * MIN });
+    expect(twice.body.links).toEqual([expect.objectContaining({ room: three.id, label: "Tut3", generation: 2 })]);
+    // A room made before tutor links (2026-11-29) has none; it gets its first, a working tutor link.
+    const oldId = `FR-${"7".repeat(32)}`;
+    await store.transaction(async tx => {
+      await tx.insertEvent({ source: "server", type: "server.room_defined", lessonId: "FR-REGISTRY", roomId: oldId, label: "Old1", actor: OWNER.email, occurredAt: START, receivedAt: START, key: "server.room_defined:old1" });
+      await tx.insertEvent({ source: "server", type: "server.room_link", lessonId: oldId, roomId: oldId, generation: 1, keyHash: "not-a-real-hash", actor: OWNER.email, occurredAt: START, receivedAt: START, key: `server.room_link:${oldId}:1` });
+    });
+    expect((await view(START + 3 * MIN)).find(room => room.label === "Old1")).toMatchObject({ linkGeneration: 1, tutorLinkGeneration: 0 });
+    const firstTutor = await bulk("export_tutor_links", { rooms: [oldId] }, { now: START + 4 * MIN });
+    expect(firstTutor.body.links).toEqual([expect.objectContaining({ room: oldId, label: "Old1", generation: 1 })]);
+    const byFirst = await ask(oldId, keyOf(firstTutor.body.links[0].link), "Ed", START + 5 * MIN);
+    expect(byFirst.status).toBe(200);
+    expect(await viaOf(oldId, byFirst)).toBe("tutor");
+    expect((await view(START + 5 * MIN)).find(room => room.label === "Old1")).toMatchObject({ linkGeneration: 1, tutorLinkGeneration: 1 });
   });
 
   describe("every room's recording switch at once", () => {
@@ -292,6 +357,8 @@ describe("the fixed rooms in bulk", () => {
     expect(new Set(made.body.rooms.map(room => keyOf(room.link))).size).toBe(100);
     expect((await view()).length).toBeGreaterThan(100);
     expect((await bulk("export_links")).body.code).toBe("TOO_MANY");
+    expect((await bulk("export_tutor_links")).body.code).toBe("TOO_MANY");
+    expect((await bulk("export_tutor_links", { rooms: [...made.body.rooms.map(room => room.id), (await view()).find(room => room.label === "Room1").id] })).body.code).toBe("TOO_MANY");
     const some = await bulk("export_links", { rooms: made.body.rooms.slice(0, 100).map(room => room.id) }, { now: START + 8 * MIN });
     expect(some.status).toBe(200);
     expect(some.body.links).toHaveLength(100);
@@ -305,6 +372,14 @@ describe("the admin page's helpers for many rooms", () => {
     expect(csv).toBe('Room,Link\r\n"O\'Brien 1","https://www.example.test/classroom/r/FR-c#k=C"\r\n"Room2","https://www.example.test/classroom/r/FR-a#k=A"\r\n"Room10","https://www.example.test/classroom/r/FR-b#k=B"\r\n');
     expect(linksCsv("https://www.example.test", [{ label: 'Say "hi"', link: "/x" }])).toContain('"Say ""hi""","https://www.example.test/x"');
     expect(linksCsv("https://www.example.test", [])).toBe("Room,Link\r\n");
+    // 2026-12-04: a list of tutor links has its own heading; rooms just made have both links, a column
+    // each ("Link" keeps its name), and a tutor link that did not come is an empty cell.
+    expect(linksCsv("https://www.example.test", [{ label: "Room1", link: "/classroom/r/FR-a#k=T" }], "tutor")).toBe('Room,Tutor link\r\n"Room1","https://www.example.test/classroom/r/FR-a#k=T"\r\n');
+    expect(linksCsv("https://www.example.test", [{ label: "Room2", link: "/r/b#k=S2" }, { label: "Room1", link: "/r/a#k=S1", tutorLink: "/r/a#k=T1" }], "both"))
+      .toBe('Room,Link,Tutor link\r\n"Room1","https://www.example.test/r/a#k=S1","https://www.example.test/r/a#k=T1"\r\n"Room2","https://www.example.test/r/b#k=S2",""\r\n');
+    expect(linksCsv("https://www.example.test", [], "both")).toBe("Room,Link,Tutor link\r\n");
+    // A list of the rooms' own links never shows a tutor link, even when a row has one.
+    expect(linksCsv("https://www.example.test", [{ label: "Room1", link: "/r/a#k=S1", tutorLink: "/r/a#k=T1" }])).toBe('Room,Link\r\n"Room1","https://www.example.test/r/a#k=S1"\r\n');
   });
 
   test("BR-12: rooms in a natural order; the rooms with somebody; narrowed by what is typed; the bulk form's numbers", () => {
@@ -452,6 +527,28 @@ describe("the admin page's helpers for many rooms", () => {
     expect(mergeMade(mergeMade({}, [link("Room1", 3)]), [link("room1", 2)]).room1.generation).toBe(3);
     expect(mergeMade(mergeMade({}, [link("Room1", 2)]), [link("Room1", 3)]).room1.generation).toBe(3);
     expect(generationsOf([{ label: "Room1", linkGeneration: 2 }, { label: "Lab A", linkGeneration: 1 }])).toEqual({ room1: 2, "lab a": 1 });
+    // 2026-12-04: rooms just made give their tutor links (version 1). The file has a room's tutor link
+    // only while it is still the room's; a room's link made again keeps the tutor link it came with.
+    const withTutor = (label, generation) => ({ ...link(label, generation), tutorLink: `/classroom/r/FR-${label}#k=T${label}` });
+    const fresh = mergeMade({}, [withTutor("Desk1", 1), withTutor("Desk2", 1), link("Desk3", 1)]);
+    const freshStates = { desk1: "done", desk2: "done", desk3: "done" };
+    const tutorNow = { desk1: 1, desk2: 2, desk3: 1 };
+    expect(rowsToExport(fresh, freshStates, tutorNow)).toEqual([
+      { label: "Desk1", link: "/classroom/r/FR-Desk1#k=Desk11", tutorLink: "/classroom/r/FR-Desk1#k=TDesk1" },
+      { label: "Desk2", link: "/classroom/r/FR-Desk2#k=Desk21" },
+      { label: "Desk3", link: "/classroom/r/FR-Desk3#k=Desk31" },
+    ]);
+    expect(withoutTutorLink(fresh, freshStates, tutorNow)).toEqual(["Desk2", "Desk3"]);
+    // Not read again yet: the tutor links received are listed.
+    expect(rowsToExport(fresh, freshStates, null).filter(row => row.tutorLink).map(row => row.label)).toEqual(["Desk1", "Desk2"]);
+    expect(withoutTutorLink(fresh, freshStates, null)).toEqual(["Desk3"]);
+    // A room not done is in neither.
+    expect(withoutTutorLink(fresh, { ...freshStates, desk3: "lost" }, tutorNow)).toEqual(["Desk2"]);
+    // Without tutorNow (a list of the rooms' links, or of tutor links), no row has a tutor link.
+    expect(rowsToExport(fresh, freshStates).some(row => "tutorLink" in row)).toBe(false);
+    expect(mergeMade(fresh, [link("Desk1", 2)]).desk1).toEqual({ ...link("Desk1", 2), tutorLink: "/classroom/r/FR-Desk1#k=TDesk1" });
+    expect(mergeMade(fresh, [link("Desk3", 2)]).desk3).toEqual(link("Desk3", 2));
+    expect(tutorGenerationsOf([{ label: "Room1", tutorLinkGeneration: 2 }, { label: "Old 1" }])).toEqual({ room1: 2, "old 1": 0 });
     // The page names the rooms of a run exactly as the server keeps them.
     expect(labelsOfRange({ prefix: "  Lab  ", from: 9, to: 11 })).toEqual(["Lab 9", "Lab 10", "Lab 11"]);
     expect(labelOf(" Room  1 ")).toBe("Room 1");
@@ -475,7 +572,7 @@ describe("the admin page's helpers for many rooms", () => {
     for (const entry of got) expect(entry.generation).toBe(before[entry.room] + 1);
   }, 120_000);
 
-  test("BR-13: the route sends the three bulk actions to their own manager, and its activity record keeps field names only, never an answer's links", async () => {
+  test("BR-13: the route sends the bulk actions to their own manager, and its activity record keeps field names only, never an answer's links", async () => {
     const route = await readFile(path.resolve("app/api/admin/classrooms/rooms/route.ts"), "utf8");
     expect(route).toMatch(/\(FIXED_ROOM_BULK_ACTIONS as readonly string\[\]\)\.includes\(String\(action\)\)\s*\? await manageFixedRoomsBulk\(/);
     expect(route).toContain("changedFields: Object.keys(input)");
@@ -483,19 +580,23 @@ describe("the admin page's helpers for many rooms", () => {
     expect(activity).not.toMatch(/links|\.link\b|rooms\b(?!\/)/);
     const page = await readFile(path.resolve("app/admin/classrooms/rooms/page.tsx"), "utf8");
     // The list is made in the browser and offered for download; it is never sent anywhere.
-    expect(page).toContain("new Blob([linksCsv(window.location.origin, rows)]");
-    expect(page).toContain("const rows = rowsToExport(list.made, states);");
+    expect(page).toContain("new Blob([linksCsv(window.location.origin, rows, columns)]");
+    expect(page).toContain('const rows = rowsToExport(list.made, states, list.kind === "create" ? tutorNow : undefined);');
     // Round 18c (point 17): the fourth is the read-only question to Zoom, which carries a room's id only.
     expect(page.match(/fetch\(/g)).toHaveLength(4);
     expect(page).toContain("fetch(`/api/admin/classrooms/rooms?live=${encodeURIComponent(roomId)}`, { cache: \"no-store\", signal: AbortSignal.timeout(READ_WITHIN_MS) })");
     expect(page).not.toMatch(/localStorage|sessionStorage|console\./);
     // Every link anew: the rooms go in parts the server takes, and the confirm says what happens to
     // the links handed out and to the people waiting.
-    expect(page).toContain('exportInParts(targets, (ids) => send("export_links", { rooms: ids }))');
+    // 2026-12-04: every tutor link anew goes the same way, as export_tutor_links.
+    expect(page).toContain('exportInParts(targets, (ids) => send(kind === "tutors" ? "export_tutor_links" : "export_links", { rooms: ids }))');
     // 2026-12-03: the page's words are in rooms-copy.ts, in the admin's three languages.
     const copy = await readFile(path.resolve("app/admin/classrooms/rooms/rooms-copy.ts"), "utf8");
     expect(page).toContain("window.confirm(t.exportAllConfirm(all.length))");
-    expect(copy).toContain("已經發出去的舊連結都不能再用來進教室（已經在教室裡的人不受影響）。正在等待進入的人，要用新連結重新輸入名字。");
+    expect(copy).toContain("已經發出去的舊學生連結都不能再用來進教室（已經在教室裡的人不受影響）。小老師連結不會改變。正在等待進入的人，要用新連結重新輸入名字。");
+    // The tutor links' confirm says the students' links stay, and to whom the new links go.
+    expect(page).toContain("window.confirm(t.exportTutorsConfirm(all.length))");
+    expect(copy).toContain("已經發給小老師的舊小老師連結都不能再用來進教室（已經在教室裡的人不受影響）。學生連結不會改變。新連結只顯示這一次，請只交給小老師");
     // Round 4: the links received are shown before the rooms are read again; nothing is sent again by
     // itself (a change only ever starts from a person's press, after a confirm); every answer is waited
     // for a limited time, and a request with no answer is caught, never thrown past the list.
@@ -503,9 +604,9 @@ describe("the admin page's helpers for many rooms", () => {
     const settle = lf.slice(lf.indexOf("async function settle("), lf.indexOf("async function recheck("));
     expect(settle.indexOf("setList(")).toBeGreaterThan(-1);
     expect(settle.indexOf("setList(")).toBeLessThan(settle.indexOf("await recheck(run)"));
-    expect(lf.match(/await regenerate\(/g)).toHaveLength(2);
+    expect(lf.match(/await regenerate\(/g)).toHaveLength(3);
     expect(lf.match(/await makeRooms\(/g)).toHaveLength(2);
-    for (const caller of ["async function exportAll()", "async function fillLinks(", "async function makeMissing("]) {
+    for (const caller of ["async function exportAll()", "async function exportTutors()", "async function fillLinks(", "async function makeMissing("]) {
       const body = lf.slice(lf.indexOf(caller), lf.indexOf("\n  }\n", lf.indexOf(caller)));
       const change = Math.max(body.indexOf("await regenerate("), body.indexOf("await makeRooms("));
       expect(change, caller).toBeGreaterThan(-1);
@@ -580,6 +681,19 @@ describe("a bulk change when the store fails part-way (round 4)", () => {
     const later = await view(START + 22 * MIN);
     expect(linkStates({ asked: ["Flaky1", "Flaky2", "Flaky3"], baseline: generationsOf(after), made: mergeMade({}, lostAnswer.body.links), current: generationsOf(later) }))
       .toEqual({ flaky1: "done", flaky2: "lost", flaky3: "unchanged" });
+
+    // 2026-12-04: the same for every tutor link anew: the tutor links made are given back, the room it
+    // failed on is not known, the rest not tried; the rooms' own links are not touched.
+    const tutors = await bulkWith(failing(2, "before"), "export_tutor_links", { rooms: [ids.Flaky1, ids.Flaky2, ids.Flaky3] }, START + 22 * MIN + 30_000);
+    expect(tutors.status).toBe(200);
+    expect(tutors.body.links.map(entry => [entry.label, entry.generation])).toEqual([["Flaky1", 2]]);
+    expect(tutors.body.unknown).toEqual([{ room: ids.Flaky2, label: "Flaky2" }]);
+    expect(tutors.body.notAttempted).toEqual([{ room: ids.Flaky3, label: "Flaky3" }]);
+    const afterTutors = await view(START + 22 * MIN + 30_000);
+    expect(generationsOf(afterTutors)).toEqual(generationsOf(later));
+    expect(linkStates({ asked: ["Flaky1", "Flaky2", "Flaky3"], baseline: tutorGenerationsOf(later), made: mergeMade({}, tutors.body.links), current: tutorGenerationsOf(afterTutors) }))
+      .toEqual({ flaky1: "done", flaky2: "unchanged", flaky3: "unchanged" });
+    await expect(bulkWith(failing(1, "before"), "export_tutor_links", { rooms: [ids.Flaky1] })).rejects.toThrow("store down (test)");
 
     // Nothing made yet when the store fails: thrown as before, and nothing was changed.
     await expect(bulkWith(failing(1, "before"), "export_links", { rooms: [ids.Flaky1] })).rejects.toThrow("store down (test)");

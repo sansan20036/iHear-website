@@ -2,18 +2,27 @@
 // with many rooms (the iHear teacher asked for 100, named Room1, Room2, …). The list of links becomes
 // a CSV file in the browser only: it is never sent back to the server, stored or logged.
 
-export type LinkRow = { label: string; link: string };
+// tutorLink (2026-12-04): a new room's tutor link, in a list of rooms just made.
+export type LinkRow = { label: string; link: string; tutorLink?: string };
+// The list's link columns (2026-12-04, the user: the two links go out apart, a column each in the
+// teacher's list for her class notices): the rooms' own links ("Link", the students'), their tutor
+// links ("Tutor link"), or both, for rooms just made. "Link" keeps its name, so a list used before
+// reads the same.
+export type ListColumns = "student" | "tutor" | "both";
+const HEADINGS: Record<ListColumns, string> = { student: "Room,Link", tutor: "Room,Tutor link", both: "Room,Link,Tutor link" };
 
 // Room2 before Room10: a number inside a name counts as a number.
 export const naturalByLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, "en", { numeric: true, sensitivity: "base" });
 
 // One line per room: its name and its whole address, in the rooms' natural order. A room's name
 // starts with a letter or a digit and an address with "http" (the server's rules), so no cell can be
-// read as a formula; every cell is quoted all the same.
-export function linksCsv(origin: string, rows: readonly LinkRow[]): string {
+// read as a formula; every cell is quoted all the same. In a "tutor" list a row's link is the tutor
+// link; in a "both" list a room whose tutor link did not come (or no longer works) has an empty cell.
+export function linksCsv(origin: string, rows: readonly LinkRow[], columns: ListColumns = "student"): string {
   const cell = (value: string) => `"${value.replace(/"/g, '""')}"`;
-  const lines = [...rows].sort(naturalByLabel).map((row) => `${cell(row.label)},${cell(`${origin}${row.link}`)}`);
-  return `${["Room,Link", ...lines].join("\r\n")}\r\n`;
+  const address = (link: string | undefined) => (link ? `${origin}${link}` : "");
+  const lines = [...rows].sort(naturalByLabel).map((row) => [row.label, address(row.link), ...(columns === "both" ? [address(row.tutorLink)] : [])].map(cell).join(","));
+  return `${[HEADINGS[columns], ...lines].join("\r\n")}\r\n`;
 }
 
 // The server gives new links for at most this many rooms at a time (BULK_MAX in
@@ -26,8 +35,10 @@ export function chunks<Item>(items: readonly Item[], size: number): Item[][] {
 }
 
 // A link the server gave for one room, with the link's version (its generation): the server keeps
-// only each link's hash, so this is the only copy there is.
-export type MadeLink = { room: string; label: string; link: string; generation: number };
+// only each link's hash, so this is the only copy there is. In a list of tutor links, link and
+// generation are the tutor link's. tutorLink (2026-12-04): a room just made also gives its tutor link,
+// whose version is then 1.
+export type MadeLink = { room: string; label: string; link: string; generation: number; tutorLink?: string };
 // One answer as the page got it. status: the HTTP status (0 or missing: no status known).
 export type PartAnswer = { ok: boolean; status?: number; data: Record<string, unknown> };
 
@@ -145,21 +156,40 @@ export function linkStates({ asked, baseline, made, current }: {
 
 // Label (lower case) → link version, from the rooms as the server lists them.
 export const generationsOf = (rooms: readonly { label: string; linkGeneration: number }[]) => Object.fromEntries(rooms.map((room) => [keyOf(room.label), room.linkGeneration]));
+// The same for the rooms' tutor links (2026-12-04); 0 for a room that has none.
+export const tutorGenerationsOf = (rooms: readonly { label: string; tutorLinkGeneration?: number }[]) => Object.fromEntries(rooms.map((room) => [keyOf(room.label), room.tutorLinkGeneration ?? 0]));
 
-// The links received so far with the new ones added: per room, the newest link wins.
+// The links received so far with the new ones added: per room, the newest link wins. A room's new
+// link made again for a room just made keeps the tutor link that came with the room.
 export function mergeMade(old: Readonly<Record<string, MadeLink>>, added: readonly MadeLink[]): Record<string, MadeLink> {
   const merged: Record<string, MadeLink> = { ...old };
   for (const entry of added) {
     const key = keyOf(entry.label);
-    if (!merged[key] || merged[key].generation < entry.generation) merged[key] = entry;
+    if (merged[key] && merged[key].generation >= entry.generation) continue;
+    const tutorLink = entry.tutorLink ?? merged[key]?.tutorLink;
+    merged[key] = tutorLink ? { ...entry, tutorLink } : entry;
   }
   return merged;
 }
 
+// A room just made gave its tutor link at version 1: it is in the list only while it is still the
+// room's tutor link (tutorNow: each room's tutor link version as last read; null when the rooms could
+// not be read again, then the link received is listed, as the rooms' own links are).
+const tutorStill = (key: string, entry: MadeLink, tutorNow: Readonly<Record<string, number>> | null | undefined) => Boolean(entry.tutorLink) && (!tutorNow || tutorNow[key] === 1);
+
 // The list to download: only the links that are the rooms' links now ("done"; before the rooms
-// could be read again, the links received), in the natural order.
-export function rowsToExport(made: Readonly<Record<string, MadeLink>>, states: Readonly<Record<string, RoomLinkState>>): LinkRow[] {
-  return Object.entries(made).filter(([key]) => states[key] === "done").map(([, entry]) => ({ label: entry.label, link: entry.link })).sort(naturalByLabel);
+// could be read again, the links received), in the natural order. With tutorNow (a list of rooms just
+// made), each row also has the room's tutor link while it still works.
+export function rowsToExport(made: Readonly<Record<string, MadeLink>>, states: Readonly<Record<string, RoomLinkState>>, tutorNow?: Readonly<Record<string, number>> | null): LinkRow[] {
+  return Object.entries(made).filter(([key]) => states[key] === "done")
+    .map(([key, entry]) => ({ label: entry.label, link: entry.link, ...(tutorNow !== undefined && tutorStill(key, entry, tutorNow) ? { tutorLink: entry.tutorLink } : {}) }))
+    .sort(naturalByLabel);
+}
+
+// The rooms of a list of rooms just made that go in the file without a tutor link (it never came, or
+// it was replaced since), in the natural order.
+export function withoutTutorLink(made: Readonly<Record<string, MadeLink>>, states: Readonly<Record<string, RoomLinkState>>, tutorNow: Readonly<Record<string, number>> | null): string[] {
+  return Object.entries(made).filter(([key, entry]) => states[key] === "done" && !tutorStill(key, entry, tutorNow)).map(([, entry]) => entry.label).sort((a, b) => naturalByLabel({ label: a }, { label: b }));
 }
 
 // The rooms asked about, by where they stand, in the natural order; complete only when every one is done.

@@ -990,7 +990,9 @@ export async function fixedRoomsView({ store, now }: { store: ClassroomStore; no
 // written; what cannot be done for one room afterwards (two owners at the same moment) is said
 // for that room and never hidden.
 export const BULK_MAX = 100;
-export const FIXED_ROOM_BULK_ACTIONS = ["create_many", "export_links", "set_recording_all"] as const;
+// export_tutor_links (2026-12-04, the user: two links per room handed out apart, a column each in the
+// teacher's list): every room's tutor link once more, as export_links gives the rooms' own links.
+export const FIXED_ROOM_BULK_ACTIONS = ["create_many", "export_links", "export_tutor_links", "set_recording_all"] as const;
 export type FixedRoomBulkAction = (typeof FIXED_ROOM_BULK_ACTIONS)[number];
 
 const cleanLabel = (label: unknown) => String(label ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
@@ -1022,6 +1024,9 @@ const allRooms = async (store: ClassroomStore) => {
 
 // Many rooms at once, each with a link of its own, given in this answer only. Nothing is made unless
 // every name is right, new, and asked for once.
+// 2026-12-04: each room's tutor link too. Every room made here has had one since 2026-11-29 (a single
+// room's step makes it), but this answer left it out, so it was shown to nobody: now it is given with
+// the room's link, once, like it.
 async function createRooms({ store, input, actor, now }: { store: ClassroomStore; input: Record<string, unknown>; actor: string; now: number }) {
   const labels = labelsAsked(input);
   if (labels === "TOO_MANY") return refused(400, "TOO_MANY", `At most ${BULK_MAX} rooms at a time`);
@@ -1034,7 +1039,7 @@ async function createRooms({ store, input, actor, now }: { store: ClassroomStore
   const existing = new Set((await definitions(store)).map((event) => String(event.label).toLowerCase()));
   const taken = labels.filter((label) => existing.has(label.toLowerCase()));
   if (taken.length) return refusedFor(409, "LABEL_TAKEN", "A room with this name exists", taken);
-  const rooms: { id: string; label: string; link: string }[] = [];
+  const rooms: { id: string; label: string; link: string; tutorLink?: string }[] = [];
   const failed: { label: string; code: string }[] = [];
   // Round 4 (2026-11-21): a store that fails part-way never takes the rooms already made with it.
   // The room it failed on may or may not exist now (unknown); the ones after it are not tried.
@@ -1048,8 +1053,8 @@ async function createRooms({ store, input, actor, now }: { store: ClassroomStore
       notAttempted.push(...labels.slice(index + 1).map((rest) => ({ label: rest })));
       break;
     }
-    const body = made.body as { room?: { id: string; label: string }; link?: string; code?: string };
-    if (made.status === 201 && body.room && body.link) rooms.push({ id: body.room.id, label: body.room.label, link: body.link });
+    const body = made.body as { room?: { id: string; label: string }; link?: string; tutorLink?: string; code?: string };
+    if (made.status === 201 && body.room && body.link) rooms.push({ id: body.room.id, label: body.room.label, link: body.link, ...(body.tutorLink ? { tutorLink: body.tutorLink } : {}) });
     else failed.push({ label, code: String(body.code ?? "FAILED") });
   }
   if (!rooms.length) return refusedFor(409, "LABEL_TAKEN", "A room with this name exists", failed.map((entry) => entry.label));
@@ -1059,7 +1064,10 @@ async function createRooms({ store, input, actor, now }: { store: ClassroomStore
 // Every room's link, once more. Only a link's hash is kept, so a link that was lost cannot be shown
 // again: each room here gets a new link (its old one lets nobody new in; people already in stay), and
 // the new links are in this answer only. All rooms, or the ones named.
-async function exportLinks({ store, input, actor, now }: { store: ClassroomStore; input: Record<string, unknown>; actor: string; now: number }) {
+// kind "tutor" (2026-12-04): the rooms' tutor links instead, by the single room's step
+// (replaceTutorLink): a room without one gets its first. The rooms' own links are never touched by it,
+// nor tutor links by the rooms' links. The answer has the same shape either way (link, generation).
+async function exportLinks({ store, input, actor, now, kind = "student" }: { store: ClassroomStore; input: Record<string, unknown>; actor: string; now: number; kind?: LinkKind }) {
   const every = await allRooms(store);
   let chosen = every;
   if (input.rooms !== undefined) {
@@ -1079,14 +1087,16 @@ async function exportLinks({ store, input, actor, now }: { store: ClassroomStore
   const notAttempted: { room: string; label: string }[] = [];
   for (const [index, room] of chosen.entries()) {
     let replaced;
-    try { replaced = await replaceLink({ store, room, actor, now }); } catch (error) {
+    try { replaced = kind === "tutor" ? await replaceTutorLink({ store, room, actor, now }) : await replaceLink({ store, room, actor, now }); } catch (error) {
       if (!links.length) throw error;
       unknown.push({ room: room.id, label: room.label });
       notAttempted.push(...chosen.slice(index + 1).map((rest) => ({ room: rest.id, label: rest.label })));
       break;
     }
-    const body = replaced.body as { link?: string; generation?: number; code?: string };
-    if (replaced.status === 200 && body.link) links.push({ room: room.id, label: room.label, link: body.link, generation: Number(body.generation) });
+    const body = replaced.body as { link?: string; generation?: number; tutorLink?: string; tutorGeneration?: number; code?: string };
+    const link = kind === "tutor" ? body.tutorLink : body.link;
+    const generation = kind === "tutor" ? body.tutorGeneration : body.generation;
+    if (replaced.status === 200 && link) links.push({ room: room.id, label: room.label, link, generation: Number(generation) });
     else failed.push({ room: room.id, label: room.label, code: String(body.code ?? "FAILED") });
   }
   return { status: 200, body: { ok: true, links, failed, unknown, notAttempted } };
@@ -1122,5 +1132,6 @@ export async function manageFixedRoomsBulk({ store, principal, action, input = {
   const actor = principal.email;
   if (action === "create_many") return createRooms({ store, input, actor, now });
   if (action === "export_links") return exportLinks({ store, input, actor, now });
+  if (action === "export_tutor_links") return exportLinks({ store, input, actor, now, kind: "tutor" });
   return setRecordingAll({ store, input, actor, now });
 }

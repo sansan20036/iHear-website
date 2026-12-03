@@ -6,6 +6,8 @@
 // Round 4 (2026-11-21): changes cut off on the way (before the server, or after it with the answer
 // lost, or with the rooms unreadable afterwards) are said room by room and never retried by
 // themselves; no link key handed out is left in any log, record, report or file.
+// 2026-12-04 (two links per room, handed out apart): rooms made at once come with their tutor links in a
+// second column; every room's tutor link can be made anew in a file of its own, the students' links kept.
 // Proves our pages and checks, not Zoom.
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -32,33 +34,48 @@ async function check(id, name, action) {
 const context = options => localContext(browser, origin, { external: report.externalRequests, secret, locale: 'zh-TW', ...options });
 // Refusals the checks provoke on purpose (too many rooms, a name taken, a replaced link) are not page problems.
 const expectedRefusal = text => /Failed to load resource: the server responded with a status of (400|409|410)/.test(text);
+// The Drive card (2026-11-29) asks its API on every load of the owner's page; a site without the site's
+// own Drive grant (this one files locally) answers 404 and the card stays hidden, by design. Only that
+// one address's 404 is expected, as in the fixed-rooms smoke.
+const expectedDriveCardAnswer = message => /status of 404/.test(message.text())
+  && new URL(message.location().url || 'about:blank', origin).pathname === '/api/admin/classrooms/drive';
 // What each confirm asked, as the owner read it before agreeing.
 const asked = [];
 // While a check cuts a request on purpose, the browser's own "failed to load" line is expected.
 let cutting = false;
 function watch(page, who) {
-  page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !(cutting && /net::ERR_/.test(message.text()))) report.pageProblems.push(`${who}: ${message.text()}`); });
+  page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !expectedDriveCardAnswer(message) && !(cutting && /net::ERR_/.test(message.text()))) report.pageProblems.push(`${who}: ${message.text()}`); });
   page.on('pageerror', error => report.pageProblems.push(`${who}: ${error.message}`));
   page.on('dialog', dialog => { asked.push(dialog.message()); return dialog.accept(); });
   return page;
 }
 const shot = (page, name) => screenshotSafely(page, { path: path.join(directory, `${name}.png`), fullPage: true });
-const LINE = new RegExp(`^"((?:Room|Hall|Desk|Seat)\\d+)","(${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/classroom/r/FR-[0-9a-f]{32}#k=[A-Za-z0-9_-]{43})"$`);
+const ROOM = '((?:Room|Hall|Desk|Seat)\\d+)';
+const ADDRESS = `${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/classroom/r/FR-[0-9a-f]{32}#k=[A-Za-z0-9_-]{43}`;
+// 2026-12-04: a list's columns: the rooms' own links ("Link"), their tutor links ("Tutor link"), or
+// both for rooms just made (an empty cell where a room's tutor link did not come).
+const LISTS = {
+  student: { heading: 'Room,Link', file: /^ihear-room-links-\d{4}-\d{2}-\d{2}\.csv$/, line: new RegExp(`^"${ROOM}","(${ADDRESS})"$`) },
+  tutor: { heading: 'Room,Tutor link', file: /^ihear-room-tutor-links-\d{4}-\d{2}-\d{2}\.csv$/, line: new RegExp(`^"${ROOM}","(${ADDRESS})"$`) },
+  both: { heading: 'Room,Link,Tutor link', file: /^ihear-room-links-\d{4}-\d{2}-\d{2}\.csv$/, line: new RegExp(`^"${ROOM}","(${ADDRESS})","(${ADDRESS})?"$`) },
+};
 // Every link key handed out in a file during the run (round 4: none may be found anywhere after).
 const handedOut = new Set();
-// The downloaded list: its heading, then one line per room; as [name, address] pairs. The file is
-// read once and deleted at once: no list of links is left on this computer.
-async function listOf(download) {
-  expect(download.suggestedFilename()).toMatch(/^ihear-room-links-\d{4}-\d{2}-\d{2}\.csv$/);
+// The downloaded list: its heading, then one line per room; as [name, address] pairs ([name, student
+// address, tutor address or ''] for rooms just made). The file is read once and deleted at once: no
+// list of links is left on this computer.
+async function listOf(download, columns = 'student') {
+  const kind = LISTS[columns];
+  expect(download.suggestedFilename()).toMatch(kind.file);
   const where = await download.path();
   const text = await readFile(where, 'utf8');
   await download.delete();
   if (existsSync(where)) throw new Error('a downloaded list of links was left on disk');
   const lines = text.split('\r\n');
-  expect(lines[0]).toBe('Room,Link');
+  expect(lines[0]).toBe(kind.heading);
   expect(lines.at(-1)).toBe('');
-  const rows = lines.slice(1, -1).map(line => { const found = LINE.exec(line); if (!found) throw new Error(`not a room line: ${line.slice(0, 40)}`); return [found[1], found[2]]; });
-  for (const [, address] of rows) handedOut.add(address.split('#k=')[1]);
+  const rows = lines.slice(1, -1).map(line => { const found = kind.line.exec(line); if (!found) throw new Error(`not a room line: ${line.slice(0, 40)}`); return found.slice(1).map(cell => cell ?? ''); });
+  for (const row of rows) for (const address of row.slice(1)) if (address) handedOut.add(address.split('#k=')[1]);
   return rows;
 }
 // Every file under a folder, however deep.
@@ -73,11 +90,44 @@ try {
   const bulkForm = () => admin.getByRole('form', { name: '一次建立多間' });
   // The bulk tools sit in a section that is closed again after each reload.
   const openBulk = async () => { if (!(await admin.locator('[data-rooms-bulk]').evaluate(node => node.open))) await admin.locator('[data-rooms-bulk] summary').click(); };
+  // The page makes rooms "direct" (type a name and you are in) while its 直接進入 box is ticked, as it is
+  // after every load. These checks are about people waiting to be let in (a request that a new link
+  // ends, the rooms with somebody), so every run of rooms here is made with the box unticked
+  // (2026-12-04: B3 had failed on this since the box came, so nothing after it had run).
+  const askToComeIn = async () => {
+    const box = admin.locator('[data-room-direct-choice] input[type="checkbox"]');
+    await box.uncheck();
+    await expect(box).not.toBeChecked();
+  };
   let first, second, third;
+  // A link opened by a person who types a name: 'waiting' when it lets them ask to come in, else what the
+  // page says. The door asks about the link as it opens (round 18l): a replaced link says so before any
+  // name is typed, so the name is typed only once the room's name shows (2026-12-04: typing at once
+  // raced that answer).
+  const tryLink = async (address, name) => {
+    const page = watch(await (await context({})).newPage(), `student-${name}`);
+    await page.goto(address);
+    const final = page.locator('[data-room-final]');
+    const opened = await Promise.race([
+      page.locator('[data-room-label]').waitFor().then(() => 'form'),
+      final.waitFor().then(() => 'final'),
+    ]);
+    if (opened === 'form') {
+      await page.getByLabel(/Your English Name/).fill(name);
+      await page.getByRole('button', { name: '進入教室' }).click();
+    }
+    const result = await Promise.race([
+      page.locator('[data-room-waiting]').waitFor().then(() => 'waiting'),
+      final.waitFor().then(async () => (await final.innerText()).trim()),
+    ]);
+    await page.context().close();
+    return result;
+  };
 
-  await check('B1', '老師一次建立 Room1 到 Room12：連結清單只出現這一次，可以下載成一個檔案', async () => {
+  await check('B1', '老師一次建立 Room1 到 Room12：連結清單只出現這一次，可以下載成一個檔案；檔案有學生連結和小老師連結兩欄', async () => {
     await admin.goto(`${origin}/admin/classrooms/rooms`);
     await expect(admin.getByText('還沒有固定教室。')).toBeVisible();
+    await askToComeIn();
     await openBulk();
     await bulkForm().getByLabel('名稱開頭').fill('Room');
     await bulkForm().getByLabel('從幾號').fill('1');
@@ -85,10 +135,16 @@ try {
     await bulkForm().getByRole('button', { name: '一次建立多間' }).click();
     const list = admin.locator('[data-room-links-list]');
     await expect(list).toContainText('已建立 12 間教室');
+    // 2026-12-04: which column is which link, said before the download.
+    await expect(list.locator('[data-links-columns]')).toHaveText('檔案裡有兩欄連結：「Link」是學生連結，「Tutor link」是小老師連結（請只交給小老師）。');
+    await expect(list.locator('[data-links-no-tutor]')).toHaveCount(0);
     const [download] = await Promise.all([admin.waitForEvent('download'), list.getByRole('button', { name: '下載清單（CSV，12 間）' }).click()]);
-    first = await listOf(download);
+    first = await listOf(download, 'both');
     expect(first.map(([name]) => name)).toEqual(names);
     expect(new Set(first.map(([, address]) => address)).size).toBe(12);
+    // Every room's tutor link is there too: its own room, never the same as any student link.
+    for (const [, student, tutor] of first) expect(tutor.split('#k=')[0]).toBe(student.split('#k=')[0]);
+    expect(new Set(first.flatMap(([, student, tutor]) => [student, tutor])).size).toBe(24);
     await shot(admin, 'b1-made');
     await list.getByRole('button', { name: '我已經下載這份清單' }).click();
     await expect(admin.locator('[data-room-links-list]')).toHaveCount(0);
@@ -146,32 +202,32 @@ try {
     await expect(admin.locator('[data-room="Room13"]')).toHaveCount(0);
   });
 
-  await check('B5', '重新產生全部連結：每間都是新連結；舊連結輸入名字後看到「連結已經更換」，新連結可以用；已經在等待的人要用新連結重來', async () => {
+  await check('B5', '重新產生全部學生連結：每間都是新連結；舊連結輸入名字後看到「連結已經更換」，新連結可以用；已經在等待的人要用新連結重來', async () => {
     await openBulk();
     const [download] = await Promise.all([
       admin.waitForEvent('download'),
       (async () => {
-        await admin.getByRole('button', { name: '重新產生全部連結並下載' }).click();
+        await admin.getByRole('button', { name: '重新產生全部學生連結並下載' }).click();
         const list = admin.locator('[data-room-links-list]');
-        await expect(list).toContainText('已重新產生 12 間教室的連結');
+        await expect(list).toContainText('已重新產生 12 間教室的學生連結');
+        await expect(list.locator('[data-links-columns]')).toHaveText('檔案裡的「Link」是學生連結。小老師連結沒有改變，不在這份檔案裡。');
         await list.getByRole('button', { name: '下載清單（CSV，12 間）' }).click();
       })(),
     ]);
     second = await listOf(download);
     expect(second.map(([name]) => name)).toEqual(names);
     for (let index = 0; index < 12; index += 1) expect(second[index][1]).not.toBe(first[index][1]);
-    // The confirm said what happens, to the links handed out and to the people waiting.
-    expect(asked.at(-1)).toContain('這會更換全部 12 間教室的連結');
+    // The confirm said what happens, to the links handed out, to the tutor links and to the people waiting.
+    expect(asked.at(-1)).toContain('這會更換全部 12 間教室的學生連結');
+    expect(asked.at(-1)).toContain('小老師連結不會改變。');
     expect(asked.at(-1)).toContain('正在等待進入的人，要用新連結重新輸入名字。');
     await admin.locator('[data-room-links-list]').getByRole('button', { name: '我已經下載這份清單' }).click();
-    await expect(admin.locator('[data-room="Room1"]')).toContainText('連結第 2 版');
-    const late = watch(await (await context({})).newPage(), 'student-old-link');
-    await late.goto(first[0][1]);
-    await late.getByLabel(/Your English Name/).fill('Ann');
-    await late.getByRole('button', { name: '進入教室' }).click();
-    await expect(late.locator('[data-room-final]')).toHaveText('這個教室連結已經更換。請向老師要新的連結。');
+    await expect(admin.locator('[data-room="Room1"]')).toContainText('學生連結第 2 版');
+    await expect(admin.locator('[data-room="Room1"] [data-tutor-link-version]')).toHaveText('小老師連結第 1 版');
+    expect(await tryLink(first[0][1], 'Ann')).toBe('這個教室連結已經更換。請向老師要新的連結。');
     const fresh = watch(await (await context({})).newPage(), 'student-new-link');
     await fresh.goto(second[0][1]);
+    await expect(fresh.locator('[data-room-label]')).toBeVisible();
     await fresh.getByLabel(/Your English Name/).fill('Ann');
     await fresh.getByRole('button', { name: '進入教室' }).click();
     await expect(fresh.locator('[data-room-waiting]')).toBeVisible();
@@ -181,7 +237,47 @@ try {
     await shot(admin, 'b5-links-made-anew');
   });
 
-  await check('B6', '超過 100 間教室時，「重新產生全部連結」分批送出，清單仍然是一份、每間一個新連結', async () => {
+  // 2026-12-04 (the teacher's choice: two links per room, handed out apart, two columns): every room's
+  // tutor link at once, in a file of its own; the students' links and the people waiting stay.
+  await check('B12', '產生全部小老師連結：每間一個新的小老師連結，檔案只有小老師連結一欄；舊小老師連結看到「連結已經更換」，新的可以用；學生連結照常能用，等待中的學生不受影響', async () => {
+    await openBulk();
+    const [download] = await Promise.all([
+      admin.waitForEvent('download'),
+      (async () => {
+        await admin.getByRole('button', { name: '產生全部小老師連結並下載' }).click();
+        const list = admin.locator('[data-room-links-list]');
+        await expect(list.locator('[data-links-title]')).toHaveText('已產生 12 間教室的小老師連結，全部完成。');
+        await expect(list.locator('[data-links-columns]')).toHaveText('檔案裡的「Tutor link」是小老師連結，請只交給小老師。學生連結沒有改變，不在這份檔案裡。');
+        await list.getByRole('button', { name: '下載清單（CSV，12 間）' }).click();
+      })(),
+    ]);
+    // The confirm said what happens to the tutor links handed out, that the students' links stay, and who may have one.
+    expect(asked.at(-1)).toContain('這會為全部 12 間教室產生新的小老師連結');
+    expect(asked.at(-1)).toContain('學生連結不會改變。');
+    expect(asked.at(-1)).toContain('請只交給小老師');
+    const tutors = await listOf(download, 'tutor');
+    expect(tutors.map(([name]) => name)).toEqual(names);
+    expect(new Set(tutors.map(([, address]) => address)).size).toBe(12);
+    for (let index = 0; index < 12; index += 1) {
+      // Each room's own: the same room as its student link, and not any link handed out before.
+      expect(tutors[index][1].split('#k=')[0]).toBe(second[index][1].split('#k=')[0]);
+      expect(tutors[index][1]).not.toBe(first[index][2]);
+      expect(tutors[index][1]).not.toBe(second[index][1]);
+    }
+    await admin.locator('[data-room-links-list]').getByRole('button', { name: '我已經下載這份清單' }).click();
+    await expect(admin.locator('[data-room="Room1"] [data-tutor-link-version]')).toHaveText('小老師連結第 2 版');
+    await expect(admin.locator('[data-room="Room1"]')).toContainText('學生連結第 2 版');
+    // Ann, waiting with Room1's student link, is still waiting.
+    await expect(admin.locator('[data-room="Room1"] [data-waiting-person="Ann"]')).toBeVisible();
+    // Room2's tutor link from the first list lets nobody new in; the new one does; its student link still does.
+    expect(await tryLink(first[1][2], 'Tom')).toBe('這個教室連結已經更換。請向老師要新的連結。');
+    expect(await tryLink(tutors[1][1], 'Tia')).toBe('waiting');
+    expect(await tryLink(second[1][1], 'Sue')).toBe('waiting');
+    await shot(admin, 'b12-tutor-links-made');
+  });
+
+  await check('B6', '超過 100 間教室時，「重新產生全部學生連結」分批送出，清單仍然是一份、每間一個新連結', async () => {
+    await askToComeIn();
     await openBulk();
     await bulkForm().getByLabel('名稱開頭').fill('Hall');
     await bulkForm().getByLabel('從幾號').fill('1');
@@ -201,12 +297,12 @@ try {
     const [download] = await Promise.all([
       admin.waitForEvent('download', { timeout: 60_000 }),
       (async () => {
-        await admin.getByRole('button', { name: '重新產生全部連結並下載' }).click();
-        await expect(list).toContainText('已重新產生 112 間教室的連結', { timeout: 60_000 });
+        await admin.getByRole('button', { name: '重新產生全部學生連結並下載' }).click();
+        await expect(list).toContainText('已重新產生 112 間教室的學生連結', { timeout: 60_000 });
         await list.getByRole('button', { name: '下載清單（CSV，112 間）' }).click();
       })(),
     ]);
-    expect(asked.at(-1)).toContain('這會更換全部 112 間教室的連結');
+    expect(asked.at(-1)).toContain('這會更換全部 112 間教室的學生連結');
     expect(parts).toEqual([100, 12]);
     third = await listOf(download);
     expect(third).toHaveLength(112);
@@ -218,8 +314,11 @@ try {
     for (const name of names) expect(Object.fromEntries(third)[name]).not.toBe(before[name]);
     await expect(admin.locator('p.admin-error')).toHaveCount(0);
     await list.getByRole('button', { name: '我已經下載這份清單' }).click();
-    await expect(admin.locator('[data-room="Room1"]')).toContainText('連結第 3 版');
-    await expect(admin.locator('[data-room="Hall100"]')).toContainText('連結第 2 版');
+    await expect(admin.locator('[data-room="Room1"]')).toContainText('學生連結第 3 版');
+    await expect(admin.locator('[data-room="Hall100"]')).toContainText('學生連結第 2 版');
+    // The students' links only: the tutor links stay as they were.
+    await expect(admin.locator('[data-room="Room1"] [data-tutor-link-version]')).toHaveText('小老師連結第 2 版');
+    await expect(admin.locator('[data-room="Hall100"] [data-tutor-link-version]')).toHaveText('小老師連結第 1 版');
   });
 
   // Round 4 (2026-11-21): a change cut off. What each export request named, and a way to cut one.
@@ -254,37 +353,25 @@ try {
   const namesIn = async selector => (await list().locator(selector).innerText()).replace(/^[^：]*：/, '').replace(/。.*$/s, '').split('、');
   const leaving = () => admin.evaluate(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });
   const halls = Array.from({ length: 100 }, (_, index) => `Hall${index + 1}`);
-  const tryLink = async (address, name) => {
-    const page = watch(await (await context({})).newPage(), `student-${name}`);
-    await page.goto(address);
-    await page.getByLabel(/Your English Name/).fill(name);
-    await page.getByRole('button', { name: '進入教室' }).click();
-    const result = await Promise.race([
-      page.locator('[data-room-waiting]').waitFor().then(() => 'waiting'),
-      page.locator('[data-room-final]').waitFor().then(async () => (await page.locator('[data-room-final]').innerText()).trim()),
-    ]);
-    await page.context().close();
-    return result;
-  };
   let partial;
 
-  await check('B7', '重新產生途中連線中斷、請求沒有到伺服器：已經換好的那一批連結仍然顯示、可以下載；沒送到的教室說明「連結沒有更換，原本的連結仍然可以用」，而且真的還能用；不會自己再送一次', async () => {
+  await check('B7', '重新產生途中連線中斷、請求沒有到伺服器：已經換好的那一批連結仍然顯示、可以下載；沒送到的教室說明「學生連結沒有更換，原本的學生連結仍然可以用」，而且真的還能用；不會自己再送一次', async () => {
     await openBulk();
     exports.length = 0;
     await cutNth('export_links', 2, 'before');
     const [download] = await Promise.all([
       admin.waitForEvent('download', { timeout: 60_000 }),
       (async () => {
-        await admin.getByRole('button', { name: '重新產生全部連結並下載' }).click();
+        await admin.getByRole('button', { name: '重新產生全部學生連結並下載' }).click();
         await expect(list().locator('[data-links-unchanged]')).toBeVisible({ timeout: 60_000 });
         await list().getByRole('button', { name: '下載清單（CSV，100 間）' }).click();
       })(),
     ]);
-    await expect(list().locator('[data-links-title]')).toHaveText('已拿到 100 間教室的新連結；12 間沒有完成，請看下面。');
+    await expect(list().locator('[data-links-title]')).toHaveText('已拿到 100 間教室的新學生連結；12 間沒有完成，請看下面。');
     await expect(admin.locator('p.admin-error')).toContainText('沒有收到伺服器的結果');
     expect(await namesIn('[data-links-unchanged]')).toEqual(names);
     await expect(list().locator('[data-links-lost], [data-links-unknown], [data-links-unchecked]')).toHaveCount(0);
-    await expect(list().locator('[data-links-fill-unchanged]')).toHaveText('也為連結沒有更換的 12 間產生新連結');
+    await expect(list().locator('[data-links-fill-unchanged]')).toHaveText('也為學生連結沒有更換的 12 間產生新的學生連結');
     expect(exports).toEqual([100, 12]);
     const kept = await listOf(download);
     expect(kept.map(([name]) => name)).toEqual(halls);
@@ -293,18 +380,18 @@ try {
     expect(await tryLink(Object.fromEntries(third).Room2, 'Bea')).toBe('waiting');
     await list().getByRole('button', { name: '我已經下載這份清單' }).click();
     await admin.reload();
-    await expect(admin.locator('[data-room="Hall1"]')).toContainText('連結第 3 版');
-    await expect(admin.locator('[data-room="Room1"]')).toContainText('連結第 3 版');
-    await expect(admin.locator('[data-room="Room12"]')).toContainText('連結第 3 版');
+    await expect(admin.locator('[data-room="Hall1"]')).toContainText('學生連結第 3 版');
+    await expect(admin.locator('[data-room="Room1"]')).toContainText('學生連結第 3 版');
+    await expect(admin.locator('[data-room="Room12"]')).toContainText('學生連結第 3 版');
   });
 
   await check('B8', '伺服器已經換了連結、但回覆在路上遺失：那 12 間標成「連結已經更換，但新連結沒有收到」，檔案裡沒有它們；不會自己重試；離開頁面前會先問；老師按下補產生之後才再送一次，最後的清單完整、一致', async () => {
     await openBulk();
     exports.length = 0;
     await cutNth('export_links', 2, 'after');
-    await admin.getByRole('button', { name: '重新產生全部連結並下載' }).click();
+    await admin.getByRole('button', { name: '重新產生全部學生連結並下載' }).click();
     await expect(list().locator('[data-links-lost]')).toBeVisible({ timeout: 60_000 });
-    await expect(list().locator('[data-links-title]')).toHaveText('已拿到 100 間教室的新連結；12 間沒有完成，請看下面。');
+    await expect(list().locator('[data-links-title]')).toHaveText('已拿到 100 間教室的新學生連結；12 間沒有完成，請看下面。');
     expect(await namesIn('[data-links-lost]')).toEqual(names);
     await expect(list().locator('[data-links-unchanged], [data-links-unknown], [data-links-unchecked]')).toHaveCount(0);
     expect(exports).toEqual([100, 12]);
@@ -322,8 +409,9 @@ try {
     expect(await tryLink(Object.fromEntries(third).Room3, 'Cy')).toBe('這個教室連結已經更換。請向老師要新的連結。');
     // A person chooses to fill in the 12: asked first, one request for exactly those rooms.
     await list().locator('[data-links-fill]').click();
-    expect(asked.at(-1)).toContain('為這 12 間教室重新產生連結');
-    await expect(list().locator('[data-links-title]')).toHaveText('已重新產生 112 間教室的連結，全部完成。', { timeout: 60_000 });
+    expect(asked.at(-1)).toContain('為這 12 間教室重新產生學生連結');
+    expect(asked.at(-1)).toContain('（小老師連結不會改變）');
+    await expect(list().locator('[data-links-title]')).toHaveText('已重新產生 112 間教室的學生連結，全部完成。', { timeout: 60_000 });
     expect(exports).toEqual([100, 12, 12]);
     const [whole] = await Promise.all([admin.waitForEvent('download'), list().getByRole('button', { name: '下載清單（CSV，112 間）' }).click()]);
     const all = await listOf(whole);
@@ -335,15 +423,15 @@ try {
     expect(await tryLink(Object.fromEntries(all).Hall7, 'Di')).toBe('waiting');
     await list().getByRole('button', { name: '我已經下載這份清單' }).click();
     await admin.reload();
-    await expect(admin.locator('[data-room="Room1"]')).toContainText('連結第 5 版');
-    await expect(admin.locator('[data-room="Hall1"]')).toContainText('連結第 4 版');
+    await expect(admin.locator('[data-room="Room1"]')).toContainText('學生連結第 5 版');
+    await expect(admin.locator('[data-room="Hall1"]')).toContainText('學生連結第 4 版');
   });
 
   await check('B9', '中斷之後連查詢也連不上：沒拿到的教室標成「狀態還不知道」，不提供補產生，只能「重新確認狀態」；已拿到的仍可下載；連線恢復後按「重新確認狀態」才說出實際狀態', async () => {
     await openBulk();
     exports.length = 0;
     await cutNth('export_links', 2, 'before', { thenOffline: true });
-    await admin.getByRole('button', { name: '重新產生全部連結並下載' }).click();
+    await admin.getByRole('button', { name: '重新產生全部學生連結並下載' }).click();
     await expect(list().locator('[data-links-unknown]')).toBeVisible({ timeout: 60_000 });
     await expect(list().locator('[data-links-unchecked]')).toBeVisible();
     expect(await namesIn('[data-links-unknown]')).toEqual(names);
@@ -365,7 +453,8 @@ try {
     await list().getByRole('button', { name: '我已經下載這份清單' }).click();
   });
 
-  await check('B10', '一次建立時回覆遺失：已經建立、沒拿到連結的教室說「已經建立，但沒有收到連結」，請求沒到的說「沒有建立」；老師按下之後才補產生連結、補建立，最後一份完整清單', async () => {
+  await check('B10', '一次建立時回覆遺失：已經建立、沒拿到連結的教室說「已經建立，但沒有收到連結」，請求沒到的說「沒有建立」；老師按下之後才補產生連結、補建立，最後一份完整清單；沒拿到的小老師連結說明是哪幾間、檔案裡那一格是空的', async () => {
+    await askToComeIn();
     await openBulk();
     // Desk1 to Desk3: made on the server, the answer lost.
     await cutNth('create_many', 1, 'after');
@@ -379,14 +468,19 @@ try {
     expect(await namesIn('[data-links-lost]')).toEqual(['Desk1', 'Desk2', 'Desk3']);
     await expect(list().getByRole('button', { name: '下載清單（CSV，0 間）' })).toBeDisabled();
     await list().locator('[data-links-fill]').click();
-    expect(asked.at(-1)).toContain('為這 3 間教室重新產生連結：Desk1、Desk2、Desk3');
+    expect(asked.at(-1)).toContain('為這 3 間教室重新產生學生連結：Desk1、Desk2、Desk3');
     await expect(list().locator('[data-links-title]')).toHaveText('已建立 3 間教室，全部完成。');
+    // 2026-12-04: their tutor links were made with them and lost with the answer: said, with where to make new ones.
+    expect(await namesIn('[data-links-no-tutor]')).toEqual(['Desk1', 'Desk2', 'Desk3']);
+    await expect(list().locator('[data-links-no-tutor]')).toContainText('之後可以按「產生全部小老師連結並下載」，或到那間教室的卡片按「更換小老師連結」。');
     const [desks] = await Promise.all([admin.waitForEvent('download'), list().getByRole('button', { name: '下載清單（CSV，3 間）' }).click()]);
-    const deskLinks = await listOf(desks);
+    const deskLinks = await listOf(desks, 'both');
     expect(deskLinks.map(([name]) => name)).toEqual(['Desk1', 'Desk2', 'Desk3']);
+    expect(deskLinks.map(([, , tutor]) => tutor)).toEqual(['', '', '']);
     expect(await tryLink(deskLinks[1][1], 'Eve')).toBe('waiting');
     await list().getByRole('button', { name: '我已經下載這份清單' }).click();
     // Seat1 to Seat2: the request never reaches the server.
+    await askToComeIn();
     await openBulk();
     await cutNth('create_many', 1, 'before');
     await bulkForm().getByLabel('名稱開頭').fill('Seat');
@@ -399,8 +493,16 @@ try {
     await list().locator('[data-links-make-missing]').click();
     expect(asked.at(-1)).toContain('建立這 2 間教室：Seat1、Seat2');
     await expect(list().locator('[data-links-title]')).toHaveText('已建立 2 間教室，全部完成。');
+    // Made in full this time: each room's tutor link comes with it.
+    await expect(list().locator('[data-links-no-tutor]')).toHaveCount(0);
     const [seats] = await Promise.all([admin.waitForEvent('download'), list().getByRole('button', { name: '下載清單（CSV，2 間）' }).click()]);
-    expect((await listOf(seats)).map(([name]) => name)).toEqual(['Seat1', 'Seat2']);
+    const seatLinks = await listOf(seats, 'both');
+    expect(seatLinks.map(([name]) => name)).toEqual(['Seat1', 'Seat2']);
+    for (const [, student, tutor] of seatLinks) {
+      expect(tutor.split('#k=')[0]).toBe(student.split('#k=')[0]);
+      expect(tutor).not.toBe(student);
+    }
+    expect(await tryLink(seatLinks[1][2], 'Fay')).toBe('waiting');
     await list().getByRole('button', { name: '我已經下載這份清單' }).click();
   });
 

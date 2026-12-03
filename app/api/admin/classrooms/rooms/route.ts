@@ -44,7 +44,8 @@ export async function GET(request: Request) {
 
 // One change by an owner: make a room, replace its link (each link is in that answer only), let a
 // waiting person in or not, take a person out, end the room's lesson. Checked again on the server.
-// Many rooms at once (make them, give every link once more, every recording switch) go the same way:
+// Many rooms at once (make them, give every student link or every tutor link once more, every
+// recording switch) go the same way:
 // the links are in the answer only, never in the activity record, which keeps the names of the
 // fields that were sent and nothing of the answer.
 export async function POST(request: Request) {

@@ -5,9 +5,10 @@ import { useAdmin } from "../../admin-context";
 import { TICK_EVERY_MS, useFilingTicker } from "../filing-ticker";
 import { DriveCard } from "./drive-card";
 import { LOCALE_TAG } from "./drive-words";
-import { ROOMS_COPY, type RoomsCopy } from "./rooms-copy";
+import { ROOMS_COPY, type ListKind, type RoomsCopy } from "./rooms-copy";
 import {
   bulkRange, exportInParts, generationsOf, labelsOfRange, linksCsv, linkStates, mergeMade, partOutcome, roomsToShow, rowsToExport, summaryOf,
+  tutorGenerationsOf, withoutTutorLink,
   type MadeLink, type PartAnswer, type RoomLinkState,
 } from "./room-links";
 
@@ -62,8 +63,14 @@ type Shown = { room: string; link: string; student?: string; roomId?: string; tu
 // before the first change (baseline), the newest link received per room (made), where each room
 // stands (states), whether those states were read from the server after the last change (checked),
 // and whether the list was downloaded since its last change.
-type Run = { kind: "create" | "export"; asked: string[]; baseline: Record<string, number>; made: Record<string, MadeLink> };
-type LinkList = (Run & { states: Record<string, RoomLinkState>; checked: boolean; downloaded: boolean }) | null;
+// kind (2026-12-04): rooms made ("create": each room's link and tutor link), every room's link anew
+// ("export"), or every room's tutor link anew ("tutors": link, generation and states are then the tutor
+// links'). tutorNow: each room's tutor link version as last read (null before), for a list of rooms
+// just made, whose tutor links are listed only while they still work.
+type Run = { kind: ListKind; asked: string[]; baseline: Record<string, number>; made: Record<string, MadeLink> };
+type LinkList = (Run & { states: Record<string, RoomLinkState>; checked: boolean; downloaded: boolean; tutorNow: Record<string, number> | null }) | null;
+// The versions a list's links are compared with: the tutor links' for a list of tutor links.
+const generationsFor = (kind: ListKind, rooms: readonly Room[]) => (kind === "tutors" ? tutorGenerationsOf(rooms) : generationsOf(rooms));
 
 // How long an answer is waited for before the outcome is taken as not known.
 const ANSWER_WITHIN_MS = 90_000;
@@ -110,10 +117,11 @@ function unknownOutcome(t: RoomsCopy, action: string, input: Record<string, unkn
 }
 // Round 18c (point 17): Zoom's answer for one room, asked on the owner's press.
 type Live = { state: "asking" | "failed" | "no-lesson" | "unavailable" | "answered"; at?: string; people?: Record<string, boolean>; others?: number };
-// The rooms made by create_many, as links received (a new room's link is its first version).
+// The rooms made by create_many, as links received (a new room's link is its first version), each with
+// its tutor link when the answer gives it (2026-12-04; also its first version).
 const roomsMade = (data: Record<string, unknown>): MadeLink[] => (Array.isArray(data.rooms) ? (data.rooms as Record<string, unknown>[]) : [])
   .filter((room) => room && typeof room.id === "string" && typeof room.label === "string" && typeof room.link === "string")
-  .map((room) => ({ room: String(room.id), label: String(room.label), link: String(room.link), generation: 1 }));
+  .map((room) => ({ room: String(room.id), label: String(room.label), link: String(room.link), generation: 1, ...(typeof room.tutorLink === "string" ? { tutorLink: room.tutorLink } : {}) }));
 
 export default function FixedRoomsPage() {
   const { principal, locale } = useAdmin();
@@ -271,21 +279,23 @@ export default function FixedRoomsPage() {
   // The list as it stands after a change: shown at once with what was received, before anything else
   // is asked of the server; then every room asked about is read again and said as it stands.
   async function settle(run: Run, problemNow: string) {
-    setList({ ...run, states: linkStates({ ...run, current: null }), checked: false, downloaded: false });
+    setList({ ...run, states: linkStates({ ...run, current: null }), checked: false, downloaded: false, tutorNow: null });
     if (problemNow) setProblem(problemNow);
     await recheck(run);
   }
   async function recheck(run: Run, downloaded = false) {
     const now = await readRooms();
     if (!now) return null;
-    const states = linkStates({ ...run, current: generationsOf(now) });
-    setList({ ...run, states, checked: true, downloaded });
-    return states;
+    const states = linkStates({ ...run, current: generationsFor(run.kind, now) });
+    const tutorNow = tutorGenerationsOf(now);
+    setList({ ...run, states, checked: true, downloaded, tutorNow });
+    return { states, tutorNow };
   }
 
   // New links for the rooms named, in parts the server takes; part of an earlier list (prior) when
-  // a person chose to fill in what it lacks.
-  async function regenerate(labels: string[], prior: LinkList) {
+  // a person chose to fill in what it lacks. tutors (2026-12-04): the rooms' tutor links, for a new
+  // list; an earlier list keeps its own kind.
+  async function regenerate(labels: string[], prior: LinkList, tutors = false) {
     setBusy(true);
     setProblem("");
     setNote("");
@@ -294,11 +304,12 @@ export default function FixedRoomsPage() {
       if (!now) { setProblem(t.errors.NOT_SENT); return; }
       const wanted = new Set(labels.map((entry) => entry.toLowerCase()));
       const targets = now.filter((room) => wanted.has(room.label.toLowerCase()));
-      const result = await exportInParts(targets, (ids) => send("export_links", { rooms: ids }));
+      const kind: ListKind = prior?.kind ?? (tutors ? "tutors" : "export");
+      const result = await exportInParts(targets, (ids) => send(kind === "tutors" ? "export_tutor_links" : "export_links", { rooms: ids }));
       await settle({
-        kind: prior?.kind ?? "export",
+        kind,
         asked: prior?.asked ?? targets.map((room) => room.label),
-        baseline: prior?.baseline ?? generationsOf(now),
+        baseline: prior?.baseline ?? generationsFor(kind, now),
         made: mergeMade(prior?.made ?? {}, result.made),
       }, result.problem ? (result.problem.kind === "unknown" ? t.errors.OUTCOME_UNKNOWN : problemOf(result.problem.data)) : "");
     } finally {
@@ -348,11 +359,19 @@ export default function FixedRoomsPage() {
     if (!window.confirm(t.exportAllConfirm(all.length))) return;
     await regenerate(all.map((room) => room.label), null);
   }
+  // Every room's tutor link anew (2026-12-04): a list of tutor links for the teacher's class notices;
+  // the rooms' own links are not touched.
+  async function exportTutors() {
+    const all = rooms ?? [];
+    if (!all.length || !mayReplaceList()) return;
+    if (!window.confirm(t.exportTutorsConfirm(all.length))) return;
+    await regenerate(all.map((room) => room.label), null, true);
+  }
 
   // What a person may choose after a list is not complete. Each asks first and says which rooms.
   async function fillLinks(labels: string[], stillWorking: number) {
     if (!list || !labels.length) return;
-    if (!window.confirm(t.fillConfirm(labels.length, named(labels), stillWorking))) return;
+    if (!window.confirm(t.fillConfirm(list.kind, labels.length, named(labels), stillWorking))) return;
     await regenerate(labels, list);
   }
   async function makeMissing(labels: string[]) {
@@ -395,20 +414,25 @@ export default function FixedRoomsPage() {
 
   // The file: read the rooms again first, so a link replaced since (here or anywhere) is left out
   // rather than handed out. Only links that are the rooms' links now go in.
+  // 2026-12-04: a list of rooms just made has both links (a column each); a list of tutor links has
+  // its own heading and file name, so it is never taken for the students' list.
   async function download() {
     if (!list) return;
-    const states = (await recheck(list, list.downloaded)) ?? list.states;
-    const rows = rowsToExport(list.made, states);
+    const read = await recheck(list, list.downloaded);
+    const states = read?.states ?? list.states;
+    const tutorNow = read ? read.tutorNow : list.tutorNow;
+    const rows = rowsToExport(list.made, states, list.kind === "create" ? tutorNow : undefined);
     if (!rows.length) return;
-    const url = URL.createObjectURL(new Blob([linksCsv(window.location.origin, rows)], { type: "text/csv;charset=utf-8" }));
+    const columns = list.kind === "create" ? "both" : list.kind === "tutors" ? "tutor" : "student";
+    const url = URL.createObjectURL(new Blob([linksCsv(window.location.origin, rows, columns)], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `ihear-room-links-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.download = `ihear-room-${list.kind === "tutors" ? "tutor-links" : "links"}-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    setList((current) => (current ? { ...current, states, downloaded: true } : current));
+    setList((current) => (current ? { ...current, states, tutorNow, downloaded: true } : current));
   }
   function dismiss() {
     if (list && !list.downloaded && Object.keys(list.made).length > 0 && !window.confirm(t.dismissConfirm)) return;
@@ -420,8 +444,10 @@ export default function FixedRoomsPage() {
   const visible = rooms ? roomsToShow(rooms, { onlyOccupied, search }) : [];
   const recordingAvailable = Boolean(rooms?.some((room) => room.recording?.available));
   const summary = list ? summaryOf(list.asked, list.states) : null;
-  const ready = list ? rowsToExport(list.made, list.states) : [];
   const creating = list?.kind === "create";
+  const ready = list ? rowsToExport(list.made, list.states, creating ? list.tutorNow : undefined) : [];
+  // Rooms just made that go in the file without a tutor link (2026-12-04).
+  const noTutor = list && creating ? withoutTutorLink(list.made, list.states, list.tutorNow) : [];
   const needLinks = summary ? [...summary.lost, ...summary.replacedAgain] : [];
   // A link shown this once (round 18d: in the room's card when it was made there, else at the top).
   // 2026-11-29: a tutor link has a box of its own (data-room-tutor-link), so [data-room-link] still
@@ -460,7 +486,7 @@ export default function FixedRoomsPage() {
         <button type="submit" disabled={busy || !label.trim()}>{t.create}</button>
       </form>
       <details data-rooms-bulk>
-        <summary>{t.bulk}</summary>
+        <summary>{t.bulkSummary}</summary>
         <form onSubmit={(event) => { event.preventDefault(); void makeMany(); }} aria-label={t.bulk}>
           <p>{t.bulkHelp}</p>
           <label className="admin-field"><span>{t.prefix}</span><input value={prefix} onChange={(event) => setPrefix(event.target.value)} maxLength={36} /></label>
@@ -472,25 +498,31 @@ export default function FixedRoomsPage() {
           <button type="button" disabled={busy || !rooms?.length} onClick={() => void exportAll()}>{t.exportAll}</button>
           <span>{t.exportAllHelp}</span>
         </p>
+        <p>
+          <button type="button" data-export-tutor-links disabled={busy || !rooms?.length} onClick={() => void exportTutors()}>{t.exportTutors}</button>
+          <span>{t.exportTutorsHelp}</span>
+        </p>
       </details>
       {problem && <p role="alert" className="admin-error">{problem}</p>}
       {note && <p role="status" data-rooms-note>{note}</p>}
       {shown && !shown.roomId && linkBox(shown)}
       {list && summary && (
-        <div role="status" data-room-links-list data-complete={summary.complete ? "yes" : "no"}>
+        <div role="status" data-room-links-list data-links-kind={list.kind} data-complete={summary.complete ? "yes" : "no"}>
           <p data-links-title>
-            {t.listTitle(creating, summary.complete, list.asked.length, summary.done.length)}
+            {t.listTitle(list.kind, summary.complete, list.asked.length, summary.done.length)}
           </p>
           <p>{t.listOnce}</p>
+          <p data-links-columns>{t.listColumns(list.kind)}</p>
           {!list.checked && <p data-links-unchecked>{t.listUnchecked}</p>}
-          {summary.lost.length > 0 && <p data-links-lost>{t.listLost(creating, named(summary.lost))}</p>}
-          {summary.replacedAgain.length > 0 && <p data-links-replaced-again>{t.listReplacedAgain(named(summary.replacedAgain))}</p>}
-          {summary.unchanged.length > 0 && <p data-links-unchanged>{t.listUnchanged(creating, named(summary.unchanged))}</p>}
+          {summary.lost.length > 0 && <p data-links-lost>{t.listLost(list.kind, named(summary.lost))}</p>}
+          {summary.replacedAgain.length > 0 && <p data-links-replaced-again>{t.listReplacedAgain(list.kind, named(summary.replacedAgain))}</p>}
+          {summary.unchanged.length > 0 && <p data-links-unchanged>{t.listUnchanged(list.kind, named(summary.unchanged))}</p>}
           {summary.notCreated.length > 0 && <p data-links-not-created>{t.listNotCreated(named(summary.notCreated))}</p>}
           {summary.unknown.length > 0 && <p data-links-unknown>{t.listUnknown(named(summary.unknown))}</p>}
+          {noTutor.length > 0 && <p data-links-no-tutor>{t.listNoTutor(named(noTutor))}</p>}
           <button type="button" disabled={busy || ready.length === 0} onClick={() => void download()}>{t.download(ready.length)}</button>
-          {list.checked && needLinks.length > 0 && <button type="button" data-links-fill disabled={busy} onClick={() => void fillLinks(needLinks, 0)}>{t.fill(creating, needLinks.length)}</button>}
-          {list.checked && !creating && summary.unchanged.length > 0 && <button type="button" data-links-fill-unchanged disabled={busy} onClick={() => void fillLinks(summary.unchanged, summary.unchanged.length)}>{t.fillUnchanged(summary.unchanged.length)}</button>}
+          {list.checked && needLinks.length > 0 && <button type="button" data-links-fill disabled={busy} onClick={() => void fillLinks(needLinks, 0)}>{t.fill(list.kind, needLinks.length)}</button>}
+          {list.checked && !creating && summary.unchanged.length > 0 && <button type="button" data-links-fill-unchanged disabled={busy} onClick={() => void fillLinks(summary.unchanged, summary.unchanged.length)}>{t.fillUnchanged(list.kind, summary.unchanged.length)}</button>}
           {list.checked && summary.notCreated.length > 0 && <button type="button" data-links-make-missing disabled={busy} onClick={() => void makeMissing(summary.notCreated)}>{t.makeMissing(summary.notCreated.length)}</button>}
           {(!list.checked || summary.unknown.length > 0) && <button type="button" data-links-recheck disabled={busy} onClick={() => void checkAgain()}>{t.recheck}</button>}
           <button type="button" onClick={dismiss}>{t.dismiss}</button>

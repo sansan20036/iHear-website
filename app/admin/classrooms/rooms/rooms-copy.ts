@@ -5,6 +5,10 @@ import type { AdminLocale } from "../../admin-context";
 // scripts/sync-simplified-copy.mjs (tests/classroom-rooms-copy.test.mjs fails when they drift apart).
 // Room names, people's names and codes are shown as typed, in every language.
 
+// What a list of links is about (2026-12-04): rooms just made (each room's link and tutor link), every
+// room's link anew, or every room's tutor link anew.
+export type ListKind = "create" | "export" | "tutors";
+
 // <zhHant>
 const zhHant = {
   title: "固定教室",
@@ -109,8 +113,12 @@ const zhHant = {
   },
   // The list of links (made in bulk, or every room's link anew).
   replaceListConfirm: "上一份連結清單還沒有下載。繼續之後，那份清單會被取代，裡面的連結就拿不到了。確定要繼續嗎？",
-  exportAllConfirm: (count: number) => `這會更換全部 ${count} 間教室的連結：已經發出去的舊連結都不能再用來進教室（已經在教室裡的人不受影響）。正在等待進入的人，要用新連結重新輸入名字。新連結只顯示這一次。確定要重新產生嗎？`,
-  fillConfirm: (count: number, names: string, stillWorking: number) => `為這 ${count} 間教室重新產生連結：${names}。${stillWorking ? `其中 ${stillWorking} 間現在的連結還能用，也會換掉。` : ""}這幾間現在的連結都會失效，新連結會加進這份清單。確定嗎？`,
+  exportAllConfirm: (count: number) => `這會更換全部 ${count} 間教室的學生連結：已經發出去的舊學生連結都不能再用來進教室（已經在教室裡的人不受影響）。小老師連結不會改變。正在等待進入的人，要用新連結重新輸入名字。新連結只顯示這一次。確定要重新產生嗎？`,
+  // 2026-12-04: every room's tutor link anew; the students' links stay as they are.
+  exportTutorsConfirm: (count: number) => `這會為全部 ${count} 間教室產生新的小老師連結：已經發給小老師的舊小老師連結都不能再用來進教室（已經在教室裡的人不受影響）。學生連結不會改變。新連結只顯示這一次，請只交給小老師：用它進來的人在 Zoom 是主持人或管理者。確定要產生嗎？`,
+  fillConfirm: (kind: ListKind, count: number, names: string, stillWorking: number) => (kind === "tutors"
+    ? `為這 ${count} 間教室重新產生小老師連結：${names}。${stillWorking ? `其中 ${stillWorking} 間現在的小老師連結還能用，也會換掉。` : ""}這幾間現在的小老師連結都會失效（學生連結不會改變），新連結會加進這份清單。確定嗎？`
+    : `為這 ${count} 間教室重新產生學生連結：${names}。${stillWorking ? `其中 ${stillWorking} 間現在的學生連結還能用，也會換掉。` : ""}這幾間現在的學生連結都會失效（小老師連結不會改變），新連結會加進這份清單。確定嗎？`),
   makeMissingConfirm: (count: number, names: string) => `建立這 ${count} 間教室：${names}？`,
   recordAllConfirm: (on: boolean): string => (on ? "開啟全部教室的錄影開關？之後每間教室是否真的錄影，仍然要看錄影的其他條件。" : "關閉全部教室的錄影開關？可能正在錄影的教室不會被關閉，會另外列出。"),
   recordAllNote: (on: boolean, changed: number, unchanged: number, refused: string) => `錄影開關已${on ? "開啟" : "關閉"} ${changed} 間；${unchanged} 間原本就是這個設定。${refused ? `沒有變更的教室（可能正在錄影，請先結束那間的上課）：${refused}。` : ""}`,
@@ -129,25 +137,47 @@ const zhHant = {
   labelName: "教室名稱（例如 Room 1）",
   create: "建立教室",
   bulk: "一次建立多間",
+  // 2026-12-04: the section also makes every room's links anew, the students' or the tutors'.
+  bulkSummary: "一次處理多間：建立教室、產生學生連結或小老師連結",
   bulkHelp: "名稱會是「開頭＋號碼」，例如開頭 Room、從 1 到 100，就是 Room1 到 Room100。一次最多 100 間。",
   prefix: "名稱開頭",
   from: "從幾號",
   to: "到幾號",
-  exportAll: "重新產生全部連結並下載",
-  exportAllHelp: "　連結只在建立或更換時出現一次，系統不保存。清單遺失時用這個按鈕：每間教室都會換成新連結，舊連結不能再用來進教室。",
-  listTitle: (creating: boolean, complete: boolean, asked: number, done: number) => (creating
+  exportAll: "重新產生全部學生連結並下載",
+  exportAllHelp: "　連結只在建立或更換時出現一次，系統不保存。學生連結的清單遺失時用這個按鈕：每間教室都會換成新的學生連結，舊的學生連結不能再用來進教室。小老師連結不會改變。",
+  exportTutors: "產生全部小老師連結並下載",
+  exportTutorsHelp: "　要把小老師連結放進上課通知時用這個按鈕：每間教室都會換成新的小老師連結，舊的小老師連結不能再用來進教室。學生連結不會改變，已經發給學生的連結照常能用。",
+  listTitle: (kind: ListKind, complete: boolean, asked: number, done: number) => (kind === "create"
     ? (complete ? `已建立 ${asked} 間教室，全部完成。` : `已建立並拿到 ${done} 間教室的連結；${asked - done} 間沒有完成，請看下面。`)
-    : (complete ? `已重新產生 ${asked} 間教室的連結，全部完成。` : `已拿到 ${done} 間教室的新連結；${asked - done} 間沒有完成，請看下面。`)),
+    : kind === "tutors"
+      ? (complete ? `已產生 ${asked} 間教室的小老師連結，全部完成。` : `已拿到 ${done} 間教室的新小老師連結；${asked - done} 間沒有完成，請看下面。`)
+      : (complete ? `已重新產生 ${asked} 間教室的學生連結，全部完成。` : `已拿到 ${done} 間教室的新學生連結；${asked - done} 間沒有完成，請看下面。`)),
   listOnce: "連結清單只在這裡出現這一次：請下載後交給各間教室的人；關閉這個訊息或重新整理頁面之後，就要重新產生才拿得到。",
+  // Which column is which link (2026-12-04): the two links go out apart.
+  listColumns: (kind: ListKind): string => (kind === "create"
+    ? "檔案裡有兩欄連結：「Link」是學生連結，「Tutor link」是小老師連結（請只交給小老師）。"
+    : kind === "tutors"
+      ? "檔案裡的「Tutor link」是小老師連結，請只交給小老師。學生連結沒有改變，不在這份檔案裡。"
+      : "檔案裡的「Link」是學生連結。小老師連結沒有改變，不在這份檔案裡。"),
   listUnchecked: "還沒能向伺服器確認每間教室的狀態：清單裡是已經收到的連結。請按「重新確認狀態」。",
-  listLost: (creating: boolean, names: string) => (creating ? `這幾間已經建立，但沒有收到連結：${names}。` : `這幾間的連結已經更換，但新連結沒有收到，原本的連結已經不能用：${names}。`),
-  listReplacedAgain: (names: string) => `這幾間的連結在這之後又被更換了，這份清單裡的連結已經不能用，不會放進檔案：${names}。`,
-  listUnchanged: (creating: boolean, names: string) => (creating ? `這幾間原本就有，沒有更動：${names}。` : `這幾間的連結沒有更換，原本的連結仍然可以用：${names}。`),
+  listLost: (kind: ListKind, names: string) => (kind === "create"
+    ? `這幾間已經建立，但沒有收到連結：${names}。`
+    : `這幾間的${kind === "tutors" ? "小老師連結" : "學生連結"}已經更換，但新連結沒有收到，原本的${kind === "tutors" ? "小老師連結" : "學生連結"}已經不能用：${names}。`),
+  listReplacedAgain: (kind: ListKind, names: string) => `這幾間的${kind === "tutors" ? "小老師連結" : "學生連結"}在這之後又被更換了，這份清單裡的連結已經不能用，不會放進檔案：${names}。`,
+  listUnchanged: (kind: ListKind, names: string) => (kind === "create"
+    ? `這幾間原本就有，沒有更動：${names}。`
+    : kind === "tutors"
+      ? `這幾間的小老師連結沒有更換（原本有的話仍然可以用）：${names}。`
+      : `這幾間的學生連結沒有更換，原本的學生連結仍然可以用：${names}。`),
   listNotCreated: (names: string) => `這幾間沒有建立：${names}。`,
   listUnknown: (names: string) => `這幾間的狀態還不知道（沒有收到結果，也還沒能確認）：${names}。請按「重新確認狀態」，不要直接再按一次。`,
+  // A room just made whose tutor link did not come, or was replaced since (2026-12-04).
+  listNoTutor: (names: string) => `這幾間的小老師連結沒有收到，或之後已經更換，檔案裡那一格是空的：${names}。之後可以按「產生全部小老師連結並下載」，或到那間教室的卡片按「更換小老師連結」。`,
   download: (count: number) => `下載清單（CSV，${count} 間）`,
-  fill: (creating: boolean, count: number) => (creating ? `為沒有收到連結的 ${count} 間產生連結` : `為連結已失效的 ${count} 間重新產生連結`),
-  fillUnchanged: (count: number) => `也為連結沒有更換的 ${count} 間產生新連結`,
+  fill: (kind: ListKind, count: number) => (kind === "create"
+    ? `為沒有收到連結的 ${count} 間產生學生連結`
+    : kind === "tutors" ? `為小老師連結已失效的 ${count} 間重新產生小老師連結` : `為學生連結已失效的 ${count} 間重新產生學生連結`),
+  fillUnchanged: (kind: ListKind, count: number) => (kind === "tutors" ? `也為小老師連結沒有更換的 ${count} 間產生新的小老師連結` : `也為學生連結沒有更換的 ${count} 間產生新的學生連結`),
   makeMissing: (count: number) => `建立沒有建立的 ${count} 間`,
   recheck: "重新確認狀態",
   dismiss: "我已經下載這份清單",
@@ -335,8 +365,11 @@ const en: RoomsCopy = {
     seen: (here, at) => ` · ${here ? "in the room now" : "not in the room now"} (Zoom, ${at})`,
   },
   replaceListConfirm: "The last list of links has not been downloaded. If you go on, that list is replaced and its links cannot be got any more. Go on?",
-  exportAllConfirm: (count) => `This replaces the links of all ${many(count, "room", "rooms")}: the old links already handed out can no longer be used to enter (people already in a room are not affected). People waiting to enter must type their name again with the new link. The new links are shown only this once. Make them again?`,
-  fillConfirm: (count, names, stillWorking) => `Make new links for these ${many(count, "room", "rooms")}: ${names}. ${stillWorking ? `${stillWorking} of them still have a working link, which is replaced too. ` : ""}Their current links stop working, and the new links are added to this list. Go on?`,
+  exportAllConfirm: (count) => `This replaces the student links of all ${many(count, "room", "rooms")}: the old student links already handed out can no longer be used to enter (people already in a room are not affected). Tutor links do not change. People waiting to enter must type their name again with the new link. The new links are shown only this once. Make them again?`,
+  exportTutorsConfirm: (count) => `This makes new tutor links for all ${many(count, "room", "rooms")}: the old tutor links already given to tutors can no longer be used to enter (people already in a room are not affected). Student links do not change. The new links are shown only this once; give them only to tutors: whoever enters with one is host or manager in Zoom. Make them?`,
+  fillConfirm: (kind, count, names, stillWorking) => (kind === "tutors"
+    ? `Make new tutor links for these ${many(count, "room", "rooms")}: ${names}. ${stillWorking ? `${stillWorking} of them still have a working tutor link, which is replaced too. ` : ""}Their current tutor links stop working (student links do not change), and the new links are added to this list. Go on?`
+    : `Make new student links for these ${many(count, "room", "rooms")}: ${names}. ${stillWorking ? `${stillWorking} of them still have a working student link, which is replaced too. ` : ""}Their current student links stop working (tutor links do not change), and the new links are added to this list. Go on?`),
   makeMissingConfirm: (count, names) => `Make these ${many(count, "room", "rooms")}: ${names}?`,
   recordAllConfirm: (on) => (on ? "Turn on every room's recording switch? Whether each room really records still depends on recording's other conditions." : "Turn off every room's recording switch? Rooms that may be recording now are not switched off; they are listed separately."),
   recordAllNote: (on, changed, unchanged, refused) => `Recording switch turned ${on ? "on" : "off"} in ${many(changed, "room", "rooms")}; ${unchanged} already had this setting.${refused ? ` Rooms not changed (they may be recording; end that room's lesson first): ${refused}.` : ""}`,
@@ -353,25 +386,44 @@ const en: RoomsCopy = {
   labelName: "Room name (e.g. Room 1)",
   create: "Create room",
   bulk: "Create many at once",
+  bulkSummary: "Many rooms at once: create rooms, make student links or tutor links",
   bulkHelp: "Names are “start + number”: e.g. start Room, from 1 to 100, makes Room1 to Room100. At most 100 rooms at a time.",
   prefix: "Start of the names",
   from: "From number",
   to: "To number",
-  exportAll: "Make all links again and download",
-  exportAllHelp: " A link appears only once, when a room is made or its link replaced; the system does not keep it. If the list is lost, use this button: every room gets a new link, and the old links can no longer be used to enter.",
-  listTitle: (creating, complete, asked, done) => (creating
+  exportAll: "Make all student links again and download",
+  exportAllHelp: " A link appears only once, when a room is made or its link replaced; the system does not keep it. If the list of student links is lost, use this button: every room gets a new student link, and the old student links can no longer be used to enter. Tutor links do not change.",
+  exportTutors: "Make all tutor links and download",
+  exportTutorsHelp: " Use this button to put tutor links into class notices: every room gets a new tutor link, and the old tutor links can no longer be used to enter. Student links do not change; the links already given to students keep working.",
+  listTitle: (kind, complete, asked, done) => (kind === "create"
     ? (complete ? `Made ${many(asked, "room", "rooms")}; all done.` : `Made ${many(done, "room", "rooms")} and got their links; ${asked - done} not finished, see below.`)
-    : (complete ? `Made new links for ${many(asked, "room", "rooms")}; all done.` : `Got new links for ${many(done, "room", "rooms")}; ${asked - done} not finished, see below.`)),
+    : kind === "tutors"
+      ? (complete ? `Made tutor links for ${many(asked, "room", "rooms")}; all done.` : `Got new tutor links for ${many(done, "room", "rooms")}; ${asked - done} not finished, see below.`)
+      : (complete ? `Made new student links for ${many(asked, "room", "rooms")}; all done.` : `Got new student links for ${many(done, "room", "rooms")}; ${asked - done} not finished, see below.`)),
   listOnce: "This list of links appears only here, only this once: download it and hand the links to each room's people. Once this message is closed or the page reloaded, the links must be made again to get them.",
+  listColumns: (kind) => (kind === "create"
+    ? "The file has two link columns: “Link” is the student link, “Tutor link” is the tutor link (give it only to tutors)."
+    : kind === "tutors"
+      ? "In the file, “Tutor link” is the tutor link; give it only to tutors. Student links did not change and are not in this file."
+      : "In the file, “Link” is the student link. Tutor links did not change and are not in this file."),
   listUnchecked: "Each room's state could not be confirmed with the server yet: the list holds the links received. Press “Check states again”.",
-  listLost: (creating, names) => (creating ? `These rooms were made, but no link came back: ${names}.` : `These rooms' links were replaced, but the new links did not come back, and the old links no longer work: ${names}.`),
-  listReplacedAgain: (names) => `These rooms' links were replaced again afterwards; the links in this list no longer work and are left out of the file: ${names}.`,
-  listUnchanged: (creating, names) => (creating ? `These rooms already existed and were not changed: ${names}.` : `These rooms' links were not replaced; their links still work: ${names}.`),
+  listLost: (kind, names) => (kind === "create"
+    ? `These rooms were made, but no link came back: ${names}.`
+    : `These rooms' ${kind === "tutors" ? "tutor links" : "student links"} were replaced, but the new links did not come back, and the old ones no longer work: ${names}.`),
+  listReplacedAgain: (kind, names) => `These rooms' ${kind === "tutors" ? "tutor links" : "student links"} were replaced again afterwards; the links in this list no longer work and are left out of the file: ${names}.`,
+  listUnchanged: (kind, names) => (kind === "create"
+    ? `These rooms already existed and were not changed: ${names}.`
+    : kind === "tutors"
+      ? `These rooms' tutor links were not replaced (any they had still work): ${names}.`
+      : `These rooms' student links were not replaced; their student links still work: ${names}.`),
   listNotCreated: (names) => `These rooms were not made: ${names}.`,
   listUnknown: (names) => `These rooms' state is not known yet (no result came back, and it could not be confirmed yet): ${names}. Press “Check states again” rather than pressing the button again.`,
+  listNoTutor: (names) => `These rooms' tutor links did not come, or were replaced since; their cell in the file is empty: ${names}. Later, press “Make all tutor links and download”, or “Replace tutor link” on that room's card.`,
   download: (count) => `Download list (CSV, ${many(count, "room", "rooms")})`,
-  fill: (creating, count) => (creating ? `Make links for the ${many(count, "room", "rooms")} with no link received` : `Make new links for the ${many(count, "room", "rooms")} whose links stopped working`),
-  fillUnchanged: (count) => `Also make new links for the ${many(count, "room", "rooms")} whose links were not replaced`,
+  fill: (kind, count) => (kind === "create"
+    ? `Make student links for the ${many(count, "room", "rooms")} with no link received`
+    : kind === "tutors" ? `Make new tutor links for the ${many(count, "room", "rooms")} whose tutor links stopped working` : `Make new student links for the ${many(count, "room", "rooms")} whose student links stopped working`),
+  fillUnchanged: (kind, count) => (kind === "tutors" ? `Also make new tutor links for the ${many(count, "room", "rooms")} whose tutor links were not replaced` : `Also make new student links for the ${many(count, "room", "rooms")} whose student links were not replaced`),
   makeMissing: (count) => `Make the ${many(count, "room", "rooms")} not made`,
   recheck: "Check states again",
   dismiss: "I have downloaded this list",
@@ -558,8 +610,12 @@ const zhHans: typeof zhHant = {
   },
   // The list of links (made in bulk, or every room's link anew).
   replaceListConfirm: "上一份链接清单还没有下载。继续之后，那份清单会被取代，里面的链接就拿不到了。确定要继续吗？",
-  exportAllConfirm: (count: number) => `这会更换全部 ${count} 间教室的链接：已经发出去的旧链接都不能再用来进教室（已经在教室里的人不受影响）。正在等待进入的人，要用新链接重新输入名字。新链接只显示这一次。确定要重新产生吗？`,
-  fillConfirm: (count: number, names: string, stillWorking: number) => `为这 ${count} 间教室重新产生链接：${names}。${stillWorking ? `其中 ${stillWorking} 间现在的链接还能用，也会换掉。` : ""}这几间现在的链接都会失效，新链接会加进这份清单。确定吗？`,
+  exportAllConfirm: (count: number) => `这会更换全部 ${count} 间教室的学生链接：已经发出去的旧学生链接都不能再用来进教室（已经在教室里的人不受影响）。小老师链接不会改变。正在等待进入的人，要用新链接重新输入名字。新链接只显示这一次。确定要重新产生吗？`,
+  // 2026-12-04: every room's tutor link anew; the students' links stay as they are.
+  exportTutorsConfirm: (count: number) => `这会为全部 ${count} 间教室产生新的小老师链接：已经发给小老师的旧小老师链接都不能再用来进教室（已经在教室里的人不受影响）。学生链接不会改变。新链接只显示这一次，请只交给小老师：用它进来的人在 Zoom 是主持人或管理者。确定要产生吗？`,
+  fillConfirm: (kind: ListKind, count: number, names: string, stillWorking: number) => (kind === "tutors"
+    ? `为这 ${count} 间教室重新产生小老师链接：${names}。${stillWorking ? `其中 ${stillWorking} 间现在的小老师链接还能用，也会换掉。` : ""}这几间现在的小老师链接都会失效（学生链接不会改变），新链接会加进这份清单。确定吗？`
+    : `为这 ${count} 间教室重新产生学生链接：${names}。${stillWorking ? `其中 ${stillWorking} 间现在的学生链接还能用，也会换掉。` : ""}这几间现在的学生链接都会失效（小老师链接不会改变），新链接会加进这份清单。确定吗？`),
   makeMissingConfirm: (count: number, names: string) => `创建这 ${count} 间教室：${names}？`,
   recordAllConfirm: (on: boolean): string => (on ? "打开全部教室的录像开关？之后每间教室是否真的录像，仍然要看录像的其他条件。" : "关闭全部教室的录像开关？可能正在录像的教室不会被关闭，会另外列出。"),
   recordAllNote: (on: boolean, changed: number, unchanged: number, refused: string) => `录像开关已${on ? "打开" : "关闭"} ${changed} 间；${unchanged} 间原本就是这个设置。${refused ? `没有变更的教室（可能正在录像，请先结束那间的上课）：${refused}。` : ""}`,
@@ -578,25 +634,47 @@ const zhHans: typeof zhHant = {
   labelName: "教室名称（例如 Room 1）",
   create: "创建教室",
   bulk: "一次创建多间",
+  // 2026-12-04: the section also makes every room's links anew, the students' or the tutors'.
+  bulkSummary: "一次处理多间：创建教室、产生学生链接或小老师链接",
   bulkHelp: "名称会是「开头＋号码」，例如开头 Room、从 1 到 100，就是 Room1 到 Room100。一次最多 100 间。",
   prefix: "名称开头",
   from: "从几号",
   to: "到几号",
-  exportAll: "重新产生全部链接并下载",
-  exportAllHelp: "　链接只在创建或更换时出现一次，系统不保存。清单遗失时用这个按钮：每间教室都会换成新链接，旧链接不能再用来进教室。",
-  listTitle: (creating: boolean, complete: boolean, asked: number, done: number) => (creating
+  exportAll: "重新产生全部学生链接并下载",
+  exportAllHelp: "　链接只在创建或更换时出现一次，系统不保存。学生链接的清单遗失时用这个按钮：每间教室都会换成新的学生链接，旧的学生链接不能再用来进教室。小老师链接不会改变。",
+  exportTutors: "产生全部小老师链接并下载",
+  exportTutorsHelp: "　要把小老师链接放进上课通知时用这个按钮：每间教室都会换成新的小老师链接，旧的小老师链接不能再用来进教室。学生链接不会改变，已经发给学生的链接照常能用。",
+  listTitle: (kind: ListKind, complete: boolean, asked: number, done: number) => (kind === "create"
     ? (complete ? `已创建 ${asked} 间教室，全部完成。` : `已创建并拿到 ${done} 间教室的链接；${asked - done} 间没有完成，请看下面。`)
-    : (complete ? `已重新产生 ${asked} 间教室的链接，全部完成。` : `已拿到 ${done} 间教室的新链接；${asked - done} 间没有完成，请看下面。`)),
+    : kind === "tutors"
+      ? (complete ? `已产生 ${asked} 间教室的小老师链接，全部完成。` : `已拿到 ${done} 间教室的新小老师链接；${asked - done} 间没有完成，请看下面。`)
+      : (complete ? `已重新产生 ${asked} 间教室的学生链接，全部完成。` : `已拿到 ${done} 间教室的新学生链接；${asked - done} 间没有完成，请看下面。`)),
   listOnce: "链接清单只在这里出现这一次：请下载后交给各间教室的人；关闭这个消息或刷新页面之后，就要重新产生才拿得到。",
+  // Which column is which link (2026-12-04): the two links go out apart.
+  listColumns: (kind: ListKind): string => (kind === "create"
+    ? "文件里有两栏链接：「Link」是学生链接，「Tutor link」是小老师链接（请只交给小老师）。"
+    : kind === "tutors"
+      ? "文件里的「Tutor link」是小老师链接，请只交给小老师。学生链接没有改变，不在这份文件里。"
+      : "文件里的「Link」是学生链接。小老师链接没有改变，不在这份文件里。"),
   listUnchecked: "还没能向服务器确认每间教室的状态：清单里是已经收到的链接。请按「重新确认状态」。",
-  listLost: (creating: boolean, names: string) => (creating ? `这几间已经创建，但没有收到链接：${names}。` : `这几间的链接已经更换，但新链接没有收到，原本的链接已经不能用：${names}。`),
-  listReplacedAgain: (names: string) => `这几间的链接在这之后又被更换了，这份清单里的链接已经不能用，不会放进文件：${names}。`,
-  listUnchanged: (creating: boolean, names: string) => (creating ? `这几间原本就有，没有更动：${names}。` : `这几间的链接没有更换，原本的链接仍然可以用：${names}。`),
+  listLost: (kind: ListKind, names: string) => (kind === "create"
+    ? `这几间已经创建，但没有收到链接：${names}。`
+    : `这几间的${kind === "tutors" ? "小老师链接" : "学生链接"}已经更换，但新链接没有收到，原本的${kind === "tutors" ? "小老师链接" : "学生链接"}已经不能用：${names}。`),
+  listReplacedAgain: (kind: ListKind, names: string) => `这几间的${kind === "tutors" ? "小老师链接" : "学生链接"}在这之后又被更换了，这份清单里的链接已经不能用，不会放进文件：${names}。`,
+  listUnchanged: (kind: ListKind, names: string) => (kind === "create"
+    ? `这几间原本就有，没有更动：${names}。`
+    : kind === "tutors"
+      ? `这几间的小老师链接没有更换（原本有的话仍然可以用）：${names}。`
+      : `这几间的学生链接没有更换，原本的学生链接仍然可以用：${names}。`),
   listNotCreated: (names: string) => `这几间没有创建：${names}。`,
   listUnknown: (names: string) => `这几间的状态还不知道（没有收到结果，也还没能确认）：${names}。请按「重新确认状态」，不要直接再按一次。`,
+  // A room just made whose tutor link did not come, or was replaced since (2026-12-04).
+  listNoTutor: (names: string) => `这几间的小老师链接没有收到，或之后已经更换，文件里那一格是空的：${names}。之后可以按「产生全部小老师链接并下载」，或到那间教室的卡片按「更换小老师链接」。`,
   download: (count: number) => `下载清单（CSV，${count} 间）`,
-  fill: (creating: boolean, count: number) => (creating ? `为没有收到链接的 ${count} 间产生链接` : `为链接已失效的 ${count} 间重新产生链接`),
-  fillUnchanged: (count: number) => `也为链接没有更换的 ${count} 间产生新链接`,
+  fill: (kind: ListKind, count: number) => (kind === "create"
+    ? `为没有收到链接的 ${count} 间产生学生链接`
+    : kind === "tutors" ? `为小老师链接已失效的 ${count} 间重新产生小老师链接` : `为学生链接已失效的 ${count} 间重新产生学生链接`),
+  fillUnchanged: (kind: ListKind, count: number) => (kind === "tutors" ? `也为小老师链接没有更换的 ${count} 间产生新的小老师链接` : `也为学生链接没有更换的 ${count} 间产生新的学生链接`),
   makeMissing: (count: number) => `创建没有创建的 ${count} 间`,
   recheck: "重新确认状态",
   dismiss: "我已经下载这份清单",
