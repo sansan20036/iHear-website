@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 
-import { connectionStep, devicesToOffer, HAND_NOTICE_MS, initialsOf, newHands, orderPeople, personLabel, soundOffered, spotlightOf, stageModeOf, stripPicks } from "../lib/classroom-room";
+import { connectionStep, devicesToOffer, galleryLayout, HAND_NOTICE_MS, initialsOf, newHands, orderPeople, personLabel, soundOffered, spotlightOf, stageModeOf, stripPicks } from "../lib/classroom-room";
 import { SYNTHETIC_SCENARIOS } from "../lib/classroom-media";
 
 const { roomCopy } = await import("../app/classroom/[lessonId]/classroom-copy");
+const { ROOM_COPY } = await import("../app/classroom/r/[roomId]/room-copy");
 
 // Classroom 2.0 (2026-11-12): the room's layout rules, from the media state alone. Synthetic people
 // with test codes only; nothing here touches a page, an SDK or the network.
@@ -190,5 +191,66 @@ describe("who a phone's short row shows (speaker first)", () => {
     expect(ids(stripPicks(room, "TEST-S06", 6))).toEqual(["me", "TEST-S06", "TEST-S01", "TEST-S02", "TEST-S03", "TEST-S04"]);
     // Fewer people than places: everyone.
     expect(stripPicks(room.slice(0, 3), null, 6).size).toBe(3);
+  });
+});
+
+// 2026-12-03 (the user: with three or more people the faces became small, in one thin row): a computer's
+// people view takes the columns that make the tiles largest in the people's box.
+describe("the people view on a computer: the columns that make the tiles largest", () => {
+  const layout = (...args) => { const { cols, rows } = galleryLayout(...args); return [cols, rows]; };
+
+  test("GALLERY-1: three or four people take two rows of two in a wide box, larger than one row of three or four", () => {
+    // 1416 × 640: the people's box of a 1440 × 900 page with no panel open.
+    expect(galleryLayout(3, 1416, 640)).toEqual({ cols: 2, rows: 2, tile: 560 });
+    expect(galleryLayout(4, 1416, 640)).toEqual({ cols: 2, rows: 2, tile: 560 });
+    // One row of three, as before, made each tile (1416 − 2 × 10) / 3 = 465 px wide.
+    expect(galleryLayout(3, 1416, 640).tile).toBeGreaterThan(465);
+  });
+
+  test("GALLERY-2: more people take more columns; a narrower box (a panel open) takes the shape that still fits best", () => {
+    expect(layout(6, 1416, 640)).toEqual([3, 2]);
+    expect(layout(7, 1416, 640)).toEqual([3, 3]);
+    expect(layout(10, 1416, 640)).toEqual([4, 3]);
+    expect(layout(7, 1000, 640)).toEqual([3, 3]);
+    // A tall, narrow box: one column.
+    expect(layout(3, 400, 900)).toEqual([1, 3]);
+    // Every tile fits the box: its columns across, its rows down, with the gaps.
+    for (const [count, width, height] of [[3, 1416, 640], [5, 1200, 700], [7, 1000, 640], [12, 1880, 900], [3, 1100, 420]]) {
+      const { cols, rows, tile } = galleryLayout(count, width, height);
+      expect(cols * tile + (cols - 1) * 10, `${count} in ${width}×${height}`).toBeLessThanOrEqual(width);
+      expect(rows * (tile * 9 / 16) + (rows - 1) * 10, `${count} in ${width}×${height}`).toBeLessThanOrEqual(height);
+      expect(cols * rows).toBeGreaterThanOrEqual(count);
+      expect((cols - 1) * rows).toBeLessThan(count);
+    }
+  });
+
+  test("GALLERY-3: near-equal sizes take fewer empty places; an unmeasured box gives one column", () => {
+    // Two rows of two (one place empty) are 0.4 px larger than one row of three: the full row wins.
+    expect(layout(3, 1000, 378)).toEqual([3, 1]);
+    // 2 px larger: two rows of two.
+    expect(layout(3, 1000, 380)).toEqual([2, 2]);
+    expect(galleryLayout(5, 0, 0)).toEqual({ cols: 1, rows: 5, tile: 0 });
+    expect(galleryLayout(0, 800, 600)).toMatchObject({ cols: 1, rows: 1 });
+  });
+});
+
+// 2026-12-03 (the user, with the teacher): one plain help line, no particular person to call; and the
+// sharer's own picture, large unless made small.
+describe("the help line and the sharer's preview, in three languages", () => {
+  test("HELP-1: the door and the classroom say the same line, each language in its own script", () => {
+    expect(roomCopy.zhHant.helpContact).toBe("有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。");
+    expect(roomCopy.zhHans.helpContact).toBe("有问题请联系 iHear Team（短信、LINE、WeChat 等）。");
+    expect(roomCopy.en.helpContact).toBe("Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.).");
+    for (const locale of ["en", "zhHant", "zhHans"]) expect(ROOM_COPY[locale].help, locale).toBe(roomCopy[locale].helpContact);
+  });
+
+  test("HELP-2: the preview's button and tip in each language's own script", () => {
+    expect([roomCopy.zhHant.ownShareSmaller, roomCopy.zhHant.ownShareLarger]).toEqual(["縮小預覽", "放大預覽"]);
+    expect([roomCopy.zhHans.ownShareSmaller, roomCopy.zhHans.ownShareLarger]).toEqual(["缩小预览", "放大预览"]);
+    expect([roomCopy.en.ownShareSmaller, roomCopy.en.ownShareLarger]).toEqual(["Smaller preview", "Larger preview"]);
+    const words = (locale) => [roomCopy[locale].ownShareSmaller, roomCopy[locale].ownShareLarger, roomCopy[locale].ownShareTip, roomCopy[locale].helpContact].join(" ");
+    expect(words("en")).not.toMatch(/\p{Script=Han}/u);
+    expect(words("zhHant")).not.toMatch(/[览缩预览联系请题问个屏复简]/u);
+    expect(words("zhHans")).not.toMatch(/[覽縮預聯絡請題問個螢複簡]/u);
   });
 });
