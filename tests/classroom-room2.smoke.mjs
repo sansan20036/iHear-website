@@ -351,7 +351,7 @@ try {
     await enter(page, lesson.link);
     await page.getByRole('button', { name: /^攝影機：/ }).click();
     // 2026-12-03 (the user, with the teacher): while nobody else is here, whom to ask.
-    await expect(page.locator('.room2-waiting [data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等）。');
+    await expect(page.locator('.room2-waiting [data-room-help]')).toHaveText('有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等），聯絡方式詳見上課通知。');
     await simulate(page, '對方進入');
     await expect(page.locator('.room2-waiting')).toHaveCount(0);
     await expect(page.locator('.room2')).toHaveAttribute('data-mode', 'people');
