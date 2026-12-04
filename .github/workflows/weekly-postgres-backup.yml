@@ -66,8 +66,14 @@ jobs:
         run: |
           # 2026-12-05: whatever the policy gave, a dump that holds the room channel's rows (031: whiteboard,
           # chat, share turn) is never encrypted or kept; the working files are removed at the end either way.
+          # Only grep's "not found" (1) goes on: a match (0) or grep's own failure (2) stops the run.
+          # On postgres:17 only TABLE DATA entries carry a table's rows. PostgreSQL 18's dumps can also hold
+          # statistics entries (STATISTICS DATA, with sample values): recheck this before the image moves past 17.
           test -s backup-output/restore-list.txt || { echo "The dump's table of contents is missing or empty: nothing is kept"; exit 1; }
-          if grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt; then echo "The dump holds the room channel's rows (031): nothing is kept"; exit 1; fi
+          found=0
+          grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt || found=$?
+          if [ "$found" -eq 0 ]; then echo "The dump holds the room channel's rows (031): nothing is kept"; exit 1; fi
+          if [ "$found" -ne 1 ]; then echo "The dump's table of contents could not be read: nothing is kept"; exit 1; fi
           echo "The dump holds no room-channel rows."
 
       - name: Encrypt logical dump

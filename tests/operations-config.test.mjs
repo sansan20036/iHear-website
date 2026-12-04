@@ -508,7 +508,7 @@ describe("the classroom backup policy (H8 option 2)", () => {
     const text = (await read(".github/workflows/weekly-postgres-backup.yml")).replace(/\r\n/g, "\n");
     const name = "Check the dump holds no room-channel rows";
     const check = workflowStepRun(text, name);
-    expect(check).toContain('if grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt; then');
+    expect(check).toContain('grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt || found=$?');
     // After the dump and its list, before the encryption; the working files go whatever happens.
     expect(text.indexOf("pg_restore --list /backup/production-public.dump > backup-output/restore-list.txt")).toBeLessThan(text.indexOf(`- name: ${name}`));
     expect(text.indexOf(`- name: ${name}`)).toBeLessThan(text.indexOf("- name: Encrypt logical dump"));
@@ -518,9 +518,9 @@ describe("the classroom backup policy (H8 option 2)", () => {
       await mkdir(path.join(dir, "backup-output"));
       const list = path.join(dir, "backup-output", "restore-list.txt");
       // As the runner's bash runs a step.
-      const run = async content => {
+      const run = async (content, before = "") => {
         if (content === null) await rm(list, { force: true }); else await writeFile(list, content);
-        return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", check], { cwd: dir, encoding: "utf8" });
+        return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${before}${check}`], { cwd: dir, encoding: "utf8" });
       };
       // The tables themselves are listed (TABLE); only their rows (TABLE DATA) count. classroom_rooms is no room-channel table.
       const clean = [
@@ -537,6 +537,10 @@ describe("the classroom backup policy (H8 option 2)", () => {
         expect(refused.status, table).toBe(1);
         expect(refused.stdout, table).toBe("The dump holds the room channel's rows (031): nothing is kept\n");
       }
+      // grep's own failure (2: the list could not be read) is no "not found": it stops the run too.
+      const unread = await run(clean, "grep() { return 2; }\n");
+      expect(unread.status).toBe(1);
+      expect(unread.stdout).toBe("The dump's table of contents could not be read: nothing is kept\n");
       for (const missing of ["", null]) {
         const refused = await run(missing);
         expect(refused.status, String(missing)).toBe(1);
