@@ -129,7 +129,7 @@ const zhHant = {
   passLinkText: (room: string, student: string) => `「${room}」裡 ${student} 的個人連結（只顯示這一次，請只交給這位學生；遺失或給錯人時請按「重發個人連結」）：`,
   roomLinkText: (room: string) => `「${room}」的學生連結（只顯示這一次，請直接交給這間教室的學生；遺失時請更換連結）：`,
   student: (name: string, code: string) => `${name}（代碼 ${code}）`,
-  filingOpen: (count: number) => `還有 ${count} 堂課的錄影還沒存進 Google 雲端硬碟。請讓這一頁（或「線上教室」總覽）開著，網站才會繼續存（可以切到別的分頁或視窗，但先別關掉）。`,
+  filingOpen: (count: number) => `還有 ${count} 堂課的錄影還沒存進 Google 雲端硬碟。網站會自動繼續存（大約每 5 分鐘一次），不用開著這一頁（開著的話會存得快一點）。`,
   intro: "每間教室一個固定連結，每間最多 10 人。打開連結的人輸入英文名字：「直接進入」的教室按下就進教室；「老師讓他進入」的教室會在這裡等待，由您讓他進入。名字是自己填的，不是身分：請先用畫面、聲音或詢問認出本人。讓他進入後，Zoom 和教室裡會顯示這個名字；同名的人會自動加上「B」。",
   // Making rooms.
   createForm: "建立固定教室",
@@ -379,7 +379,7 @@ const en: RoomsCopy = {
   passLinkText: (room, student) => `The personal link of ${student} in “${room}” (shown only this once; give it only to this student; if it is lost or given to the wrong person, press “Reissue personal link”):`,
   roomLinkText: (room) => `The student link of “${room}” (shown only this once; give it straight to this room's students; if it is lost, replace the link):`,
   student: (name, code) => `${name} (code ${code})`,
-  filingOpen: (count) => `${count} ${count === 1 ? "lesson still has a recording" : "lessons still have recordings"} on the way to Google Drive. Keep this page (or the Classrooms overview) open so the site keeps filing (another tab or window in front is fine; just don't close it yet).`,
+  filingOpen: (count) => `${count} ${count === 1 ? "lesson still has a recording" : "lessons still have recordings"} on the way to Google Drive. The site carries on by itself, about every 5 minutes: this page need not stay open (while it is open, it goes faster).`,
   intro: "Each room has one fixed link and holds up to 10 people. Whoever opens the link types an English name: in a room set to “Enter directly” they go straight in; in a room set to “Teacher lets them in” they wait here until you let them in. A name is typed by the person and is not an identity: recognize them first by video, voice or by asking. Once let in, the name is shown in Zoom and in the room; a second person with the same name gets a “B” added.",
   createForm: "Create a fixed room",
   direct: "Enter directly (typing a name lets them in without waiting for you; applies to every room made here)",
@@ -626,7 +626,7 @@ const zhHans: typeof zhHant = {
   passLinkText: (room: string, student: string) => `「${room}」里 ${student} 的个人链接（只显示这一次，请只交给这位学生；遗失或给错人时请按「重发个人链接」）：`,
   roomLinkText: (room: string) => `「${room}」的学生链接（只显示这一次，请直接交给这间教室的学生；遗失时请更换链接）：`,
   student: (name: string, code: string) => `${name}（代码 ${code}）`,
-  filingOpen: (count: number) => `还有 ${count} 堂课的录像还没存进 Google 云端硬盘。请让这一页（或「在线教室」总览）开着，网站才会继续存（可以切到别的分页或窗口，但先别关掉）。`,
+  filingOpen: (count: number) => `还有 ${count} 堂课的录像还没存进 Google 云端硬盘。网站会自动继续存（大约每 5 分钟一次），不用开着这一页（开着的话会存得快一点）。`,
   intro: "每间教室一个固定链接，每间最多 10 人。打开链接的人输入英文名字：「直接进入」的教室按下就进教室；「老师让他进入」的教室会在这里等待，由您让他进入。名字是自己填的，不是身分：请先用画面、声音或询问认出本人。让他进入后，Zoom 和教室里会显示这个名字；同名的人会自动加上「B」。",
   // Making rooms.
   createForm: "创建固定教室",
