@@ -23,8 +23,8 @@ const copy = {
   en: {
     roomsLink: "Fixed rooms →",
     title: "Classrooms", intro: "Live state of today's one-to-one lessons. Recording and filing only count as done when the video service or P1 confirmed them.",
-    introRooms: "Live state of the fixed rooms' lessons and their recordings. Keep this page open after a recorded lesson (another tab or window in front is fine): while it is open, the recording keeps going to Google Drive.",
-    filingOpen: (n: number) => `${n} lesson(s) still have a recording on its way to Google Drive. Keep this page open so the site keeps filing it (another tab or window in front is fine; just don't close this page).`,
+    introRooms: "Live state of the fixed rooms' lessons and their recordings. After a recorded lesson the site moves the recording to Google Drive by itself, about every 5 minutes: this page need not stay open (while it is open, it goes faster).",
+    filingOpen: (n: number) => `${n} lesson(s) still have a recording on its way to Google Drive. The site carries on by itself, about every 5 minutes: this page need not stay open (while it is open, it goes faster).`,
     synthetic: "Synthetic mode: test data only, not connected to a video service or Google Drive.", ownerOnly: "Owner access is required.",
     refreshed: "Updated", tickFailed: "The server's periodic work did not run on the last refresh; the overview may lag.",
     groups: { ANOMALY: "Problems", LIVE: "In progress", WAITING: "Waiting to start", ENDED: "Ended" } as Record<string, string>,
@@ -56,8 +56,8 @@ const copy = {
   zhHant: {
     roomsLink: "固定教室 →",
     title: "教室總覽", intro: "今天各堂一對一課程的即時狀態。錄影與歸檔要有視訊服務或 P1 的確認才算完成。",
-    introRooms: "固定教室各堂課的即時狀態和錄影。有錄影的課結束後，請讓這一頁開著（可以切到別的分頁或視窗）：開著的時候，錄影會繼續存進 Google 雲端硬碟。",
-    filingOpen: (n: number) => `還有 ${n} 堂課的錄影還沒存進 Google 雲端硬碟。請讓這一頁開著，網站才會繼續存（可以切到別的分頁或視窗，但先別關掉這一頁）。`,
+    introRooms: "固定教室各堂課的即時狀態和錄影。有錄影的課結束後，網站會自動把錄影存進 Google 雲端硬碟（大約每 5 分鐘一次），不用開著這一頁（開著的話會存得快一點）。",
+    filingOpen: (n: number) => `還有 ${n} 堂課的錄影還沒存進 Google 雲端硬碟。網站會自動繼續存（大約每 5 分鐘一次），不用開著這一頁（開著的話會存得快一點）。`,
     synthetic: "合成模式：只有測試資料，沒有連到視訊服務或 Google Drive。", ownerOnly: "需要擁有者權限。",
     refreshed: "更新時間", tickFailed: "上一次更新時，伺服器排程沒有執行，總覽可能落後。",
     groups: { ANOMALY: "異常", LIVE: "進行中", WAITING: "等待開始", ENDED: "已結束" } as Record<string, string>,
@@ -89,8 +89,8 @@ const copy = {
   zhHans: {
     roomsLink: "固定教室 →",
     title: "教室总览", intro: "今天各堂一对一课程的实时状态。录像与归档要有视频服务或 P1 的确认才算完成。",
-    introRooms: "固定教室各堂课的实时状态和录像。有录像的课结束后，请让这一页开着（可以切到别的分页或窗口）：开着的时候，录像会继续存进 Google 云端硬盘。",
-    filingOpen: (n: number) => `还有 ${n} 堂课的录像还没存进 Google 云端硬盘。请让这一页开着，网站才会继续存（可以切到别的分页或窗口，但先别关掉这一页）。`,
+    introRooms: "固定教室各堂课的实时状态和录像。有录像的课结束后，网站会自动把录像存进 Google 云端硬盘（大约每 5 分钟一次），不用开着这一页（开着的话会存得快一点）。",
+    filingOpen: (n: number) => `还有 ${n} 堂课的录像还没存进 Google 云端硬盘。网站会自动继续存（大约每 5 分钟一次），不用开着这一页（开着的话会存得快一点）。`,
     synthetic: "合成模式：只有测试数据，没有连接到视频服务或 Google Drive。", ownerOnly: "需要所有者权限。",
     refreshed: "更新时间", tickFailed: "上一次更新时，服务器的定时作业没有执行，总览可能滞后。",
     groups: { ANOMALY: "异常", LIVE: "进行中", WAITING: "等待开始", ENDED: "已结束" } as Record<string, string>,
