@@ -105,11 +105,11 @@ The tick (decide, start or stop recording, reconcile, file) runs on:
 - the tutor's heartbeat, every 30 s, or every 10 s while recording;
 - the open overview, every 15 s;
 - each stored webhook, after the response;
-- `GET /api/classroom/scheduled-tick` with `Authorization: Bearer <CRON_SECRET>` (503 without a secret of at least 32 characters). Nothing calls it yet.
+- `GET /api/classroom/scheduled-tick` with `Authorization: Bearer <CRON_SECRET>` (503 without a secret of at least 32 characters). Supabase `pg_cron` calls it every 5 minutes since 2026-12-04 (below).
 
 Ticks inside a request give filing 10 s; the scheduled tick gives it 50 s of its 60 s. Recordings move to Drive in chunks, with the confirmed byte saved after each chunk, so a recording that does not fit carries on in the next tick, and a function stopped mid-way loses nothing. Lessons with filing still open stay in the overview and the scheduled tick after their day. Design, the Drive cases and the synthetic acceptance: `tools/recording-pathway/docs/p1-auto-filing.md`.
 
-Calling the scheduled tick every minute needs a decision (Supabase `pg_cron` + `pg_net`, or Vercel Pro; Hobby cron runs once a day at most). Until then, the pilot keeps the overview open (see `classroom-pilot-monitoring.zh-TW.md`).
+Calling the scheduled tick needed a decision (Supabase `pg_cron` + `pg_net`, or Vercel Pro; Hobby cron runs once a day at most). Since 2026-12-04 Supabase `pg_cron` + `pg_net` call it every 5 minutes, so the overview no longer has to stay open; the pilot's old procedure, kept as a record: `classroom-pilot-monitoring.zh-TW.md`.
 
 ## Tests
 
