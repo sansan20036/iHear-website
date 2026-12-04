@@ -43,8 +43,11 @@ let cuttingAnswers = false;
 let refusingName = false;
 // 2026-12-03: R11 opens a deleted room's link on purpose, whose door finds no room (404).
 let openingDeleted = false;
+// 2026-12-05: R2b answers the door's room information with an error on purpose (503).
+let failingInfo = false;
 const expectedRefusal = text => /Failed to load resource: the server responded with a status of (403|409|410)/.test(text)
   || (refusingName && /Failed to load resource: the server responded with a status of 400/.test(text))
+  || (failingInfo && /Failed to load resource: the server responded with a status of 503/.test(text))
   || (openingDeleted && /Failed to load resource: the server responded with a status of 404/.test(text))
   || (cuttingAnswers && /net::ERR_CONNECTION_FAILED/.test(text));
 // The Drive card (2026-11-29) asks its API on every load of the owner's page; a site without the site's
@@ -186,6 +189,35 @@ try {
     await kyle.reload();
     await expect(kyle.locator('[data-room-waiting]')).toBeVisible();
     await expect(roomCard().locator('[data-waiting-person]')).toHaveCount(1);
+  });
+
+  // 2026-12-05: nobody asks to come in before the room's information (its name, its recording notice)
+  // is on the page; when it does not come, the page says so and asks for a reload.
+  await check('R2b', '讀不到教室資訊時（網站暫時出錯）：說「讀不到這間教室的資訊…請重新整理這一頁」，填了名字也不能按「進入教室」；重新整理、讀到之後就可以按', async () => {
+    const ivyContext = await context({});
+    const ivy = watch(await ivyContext.newPage(), 'student-ivy');
+    failingInfo = true;
+    let asked = 0;
+    await ivy.route('**/door/info', route => { asked += 1; return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false }) }); });
+    await ivy.goto(link);
+    await expect(ivy.locator('[data-room-info-failed]')).toHaveText('讀不到這間教室的資訊，所以還不能進入。請重新整理這一頁。');
+    expect(asked).toBeGreaterThan(0);
+    await expect(ivy.locator('[data-room-label]')).toHaveCount(0);
+    await ivy.getByLabel(/Your English Name/).fill('Ivy');
+    await expect(ivy.getByRole('button', { name: '進入教室' })).toBeDisabled();
+    await expect(ivy.locator('[data-room-help]')).toBeVisible();
+    await shot(ivy, 'r2b-info-failed');
+    await ivy.unroute('**/door/info');
+    failingInfo = false;
+    // The key was kept when the address lost it, so a reload asks again with it.
+    await ivy.reload();
+    await expect(ivy.locator('[data-room-label] strong')).not.toBeEmpty();
+    await expect(ivy.locator('[data-room-info-failed]')).toHaveCount(0);
+    await ivy.getByLabel(/Your English Name/).fill('Ivy');
+    await expect(ivy.getByRole('button', { name: '進入教室' })).toBeEnabled();
+    // Never sent: the room still has only Kyle waiting.
+    await expect(roomCard().locator('[data-waiting-person]')).toHaveCount(1);
+    await ivyContext.close();
   });
 
   await check('R3', '老師讓他進入：學生自動到教室頁並進入；按「開啟聲音」聽得到；沒有聊天（沒有主持人，D-14）；可以舉手、自己放下（使用者 11/24 開放）', async () => {
