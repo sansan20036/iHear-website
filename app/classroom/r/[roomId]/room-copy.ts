@@ -8,6 +8,8 @@ export const ROOM_COPY = {
   zhHant: {
     title: "iHear 線上教室", welcome: "歡迎來到你的教室", classroom: "教室", prompt: "Your English Name", promptLocal: "請輸入你的英文名字",
     recorded: "本堂課程將自動錄影，並儲存至 iHear 指定的 Google Drive。",
+    // 2026-12-05: the room's information (its name, the recording notice) did not come; no entry without it.
+    infoFailed: "讀不到這間教室的資訊，所以還不能進入。請重新整理這一頁。",
     // 2026-12-03 (the user, with the teacher): one plain line on every step, no particular person to
     // call; the contact details themselves are in each class notice, so the line points there.
     help: "有問題請聯絡 iHear Team（簡訊、LINE、WeChat 等），聯絡方式詳見上課通知。",
@@ -42,6 +44,7 @@ export const ROOM_COPY = {
   en: {
     title: "iHear Classroom", welcome: "Welcome to your classroom", classroom: "Classroom", prompt: "Your English Name", promptLocal: "",
     recorded: "This lesson is recorded automatically and saved to iHear's Google Drive.",
+    infoFailed: "This classroom's details could not be loaded, so you cannot join yet. Please reload this page.",
     help: "Questions or problems? Please contact the iHear Team (text message, LINE, WeChat, etc.). The contact details are in your class notice.",
     enter: "Join Classroom", entering: "Sending…",
     waiting: "Your teacher has been told. Once they let you in, this page takes you into the classroom. Please keep this page open.",
@@ -74,6 +77,7 @@ export const ROOM_COPY = {
   zhHans: {
     title: "iHear 在线教室", welcome: "欢迎来到你的教室", classroom: "教室", prompt: "Your English Name", promptLocal: "请输入你的英文名字",
     recorded: "本堂课程将自动录影，并储存至 iHear 指定的 Google Drive。",
+    infoFailed: "读不到这间教室的信息，所以还不能进入。请刷新这一页。",
     help: "有问题请联系 iHear Team（短信、LINE、WeChat 等），联系方式详见上课通知。",
     enter: "进入教室", entering: "发送中…",
     waiting: "已经通知老师。老师让你进入后，这个页面会自动带你进教室。请不要关掉这个页面。",
