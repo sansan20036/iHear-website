@@ -21,6 +21,8 @@ type Phase = "loading" | "form" | "waiting" | "admitted" | "done" | "nolink";
 const SAVED = (roomId: string) => `ihear-fixed-room:${roomId}`;
 const KEEP_MS = 4 * 60 * 60_000;
 const POLL_MS = 3_000;
+// 2026-12-05: how long the room's information may take before the page asks for a reload.
+const INFO_TIMEOUT_MS = 15_000;
 // Final answers after which the person may enter a name again (a new request).
 const ASK_AGAIN = new Set(["expired", "ended"]);
 
@@ -53,6 +55,8 @@ export default function RoomDoor({ roomId }: { roomId: string }) {
   const [final, setFinal] = useState("");
   // Round 18l: the room's name and whether its lessons are recorded, shown before a name is typed.
   const [info, setInfo] = useState<{ label: string; recorded: boolean } | null>(null);
+  // 2026-12-05: that information did not come (an error, or nothing in time).
+  const [infoFailed, setInfoFailed] = useState(false);
   const saved = useRef<Saved>({ key: null });
   const text = COPY[locale];
 
@@ -72,24 +76,33 @@ export default function RoomDoor({ roomId }: { roomId: string }) {
   useEffect(() => { document.documentElement.lang = htmlLangOf(locale); }, [locale]);
 
   // Round 18l: what the room's link opens (its name, whether it is recorded), asked once with the link.
+  // 2026-12-05: nobody can ask to come in before that answer is here, so nobody enters a recorded room
+  // without seeing its notice; when it does not come (an error, or nothing in time) the page asks for
+  // a reload. (No AbortSignal.timeout: older iPads do not have it.)
   useEffect(() => {
     if (phase !== "form" || !saved.current.key || saved.current.pass) return;
     let stopped = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), INFO_TIMEOUT_MS);
+    setInfoFailed(false);
     void (async () => {
       try {
         const response = await fetch(`/api/classroom/rooms/${encodeURIComponent(roomId)}/door/info`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: saved.current.key }),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: saved.current.key }), signal: controller.signal,
         });
         const data = await response.json().catch(() => null);
         if (stopped) return;
         if (response.ok && data?.ok && typeof data.label === "string") setInfo({ label: data.label, recorded: data.recorded === true });
         else if (data?.code === "LINK_REPLACED") { setFinal(text.reasons.LINK_REPLACED); setPhase("done"); }
         else if (response.status === 404) setProblem(text.reasons.NOT_FOUND);
+        else setInfoFailed(true);
       } catch {
-        /* the form still works; the room's name is only shown */
+        if (!stopped) setInfoFailed(true);
+      } finally {
+        clearTimeout(timer);
       }
     })();
-    return () => { stopped = true; };
+    return () => { stopped = true; clearTimeout(timer); controller.abort(); };
   }, [phase, roomId, text]);
 
   // While waiting: where the request stands, every few seconds (not while the tab is hidden).
@@ -191,8 +204,9 @@ export default function RoomDoor({ roomId }: { roomId: string }) {
             <input id="classroom-room-name" name="name" autoComplete="given-name" autoCapitalize="words" spellCheck={false} maxLength={40} required lang="en" inputMode="text"
               value={name} onChange={(event) => setName(event.target.value)} />
             {info?.recorded && <p className="classroom-join-recorded" data-room-recorded>{text.recorded}</p>}
+            {infoFailed && !info && <p className="classroom-room-problem" role="alert" data-room-info-failed>{text.infoFailed}</p>}
             {problem && <p className="classroom-room-problem" role="alert" data-room-problem>{problem}</p>}
-            <button type="submit" className="classroom-room-primary" disabled={sending || !name.trim()}>{sending ? text.entering : text.enter}</button>
+            <button type="submit" className="classroom-room-primary" disabled={sending || !name.trim() || !info}>{sending ? text.entering : text.enter}</button>
           </form>
         )}
         {phase === "waiting" && (
