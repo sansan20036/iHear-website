@@ -820,6 +820,52 @@ describe('backups, the restore check, the monthly drill and the audit with the c
     const found = docker(['exec', container, 'sh', '-c', `pg_restore -f - /tmp/classroom_restore_h8.dump | grep -c -e TEST-BA -e L-backup-a -e ${planted} || true`]);
     expect(found).toBe('0');
   });
+
+  // The room channel (031, 2026-12-05): whatever the H8 switch says, the weekly backup and the
+  // monthly drill dump with the one option the committed policy gives. It leaves out the rows of
+  // 031's four tables (whiteboard, chat, share turn: kept only for hours) and keeps the tables;
+  // the drill refuses a copy that kept those rows.
+  test('room channel: the committed policy\'s dump brings 031\'s tables back empty and every other row whole; the drill refuses a dump that kept them', async () => {
+    const policy = spawnSync(process.execPath, ['scripts/backup-policy.mjs', '--pg-dump-option'], { encoding: 'utf8', windowsHide: true });
+    expect(policy.status, policy.stderr).toBe(0);
+    expect(policy.stdout).toBe('--exclude-table-data=public.classroom_room_*');
+    // A copy of the test database with 031 on top, and one row in each of 031's tables.
+    dumpAndRestore('classroom_test', 'classroom_channel');
+    const applied = psql('classroom_channel', readFileSync('db/room-channel/031_classroom_room_channel.sql', 'utf8'));
+    expect(applied.status, applied.output).toBe(0);
+    const marker = `TEST-CHANNEL-${randomUUID()}`;
+    const filled = psql('classroom_channel', [
+      `INSERT INTO public.classroom_room_channel (lesson_id, part, seq, state, last_at, delete_after) VALUES ('L-backup-a', 'chat', 1, '{"messages": [{"text": "${marker}"}]}', NOW(), NOW() + INTERVAL '1 day');`,
+      `INSERT INTO public.classroom_room_board_lines (lesson_id, line, sender, color, width, parts, points, done, began_seq) VALUES ('L-backup-a', 'ln-${marker}', 'TEST-BA-S', 1, 2, 1, 2, TRUE, 1);`,
+      `INSERT INTO public.classroom_room_board_parts (lesson_id, line, part, points) VALUES ('L-backup-a', 'ln-${marker}', 0, '[[1, 2], [3, 4]]');`,
+      `INSERT INTO public.classroom_room_board_ops (lesson_id, seq, sender, op, entry) VALUES ('L-backup-a', 1, 'TEST-BA-S', 'draw', '{"note": "${marker}"}');`,
+    ].join('\n'));
+    expect(filled.status, filled.output).toBe(0);
+    // Each table's row count, in the order given, in one query.
+    const countsIn = (database, tables) => psql(database, `SELECT ${tables.map(table => `(SELECT count(*) FROM public.${table})`).join(" || ',' || ")};`).output.trim().split(',').map(Number);
+    const CHANNEL = ['classroom_room_channel', 'classroom_room_board_lines', 'classroom_room_board_parts', 'classroom_room_board_ops'];
+    expect(countsIn('classroom_channel', CHANNEL)).toEqual([1, 1, 1, 1]);
+    const inDump = name => Number(docker(['exec', container, 'sh', '-c', `pg_restore -f - /tmp/${name}.dump | grep -c -e ${marker} || true`]));
+    // The workflows' dump, with that option: the tables come back with row level security and no row.
+    dumpAndRestore('classroom_channel', 'classroom_channel_backup', [policy.stdout]);
+    expect(countsIn('classroom_channel_backup', CHANNEL)).toEqual([0, 0, 0, 0]);
+    const security = psql('classroom_channel_backup', `SELECT string_agg(relname || '=' || relrowsecurity, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'classroom\\_room\\_%' AND relkind = 'r';`).output.trim();
+    expect(security).toBe('classroom_room_board_lines=true,classroom_room_board_ops=true,classroom_room_board_parts=true,classroom_room_channel=true');
+    expect(inDump('classroom_channel_backup')).toBe(0);
+    // Every other row came back (the H8 switch is off), and the drill passes.
+    const others = [...CLASSROOM, 'schema_migrations', 'site_settings', 'admin_activity_log'];
+    const before = countsIn('classroom_channel', others);
+    expect(before.slice(0, CLASSROOM.length).every(count => count > 0), CLASSROOM.join(',')).toBe(true);
+    expect(countsIn('classroom_channel_backup', others)).toEqual(before);
+    const drill = psql('classroom_channel_backup', drillSql());
+    expect(drill.status, drill.output).toBe(0);
+    // Without the option the rows ride along, and the drill refuses that copy.
+    dumpAndRestore('classroom_channel', 'classroom_channel_full');
+    expect(inDump('classroom_channel_full')).toBeGreaterThan(0);
+    const refused = psql('classroom_channel_full', drillSql());
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toMatch(/The room channel's rows are in this backup \(classroom_room_/);
+  }, 120000);
 });
 
 describe('a lesson\'s time zone on PostgreSQL (2026-11-17)', () => {

@@ -45,14 +45,17 @@ jobs:
       # data/backup-policy.json (H8): with excludeClassroomData true (option 2), the nine classroom
       # tables are restored with their structure, constraints, indexes and row level security but
       # no rows, so this drill's copy does not protect classroom data. False until iHear approves
-      # option 2; an invalid policy file stops the drill.
+      # option 2; an invalid policy file stops the drill. Either way the room channel's rows (031:
+      # whiteboard, chat, share turn, kept only for hours) stay out, as in the weekly backup
+      # (2026-12-05), and the verification below fails on a copy that has them.
       - name: Read the classroom backup policy
         id: policy
         shell: bash
         run: |
           option="$(node scripts/backup-policy.mjs --pg-dump-option)"
+          test -n "$option" || { echo "The backup policy gave no option: the room channel's rows would be kept"; exit 1; }
           echo "classroom_exclusion=$option" >> "$GITHUB_OUTPUT"
-          if [ -n "$option" ]; then echo "Classroom rows are left out of this drill's dump (H8 option 2)."; else echo "Classroom rows are included in this drill's dump."; fi
+          if [ "$option" = "--exclude-table-data=public.classroom_*" ]; then echo "Classroom rows are left out of this drill's dump (H8 option 2)."; else echo "Classroom rows are included in this drill's dump, except the room channel's (whiteboard, chat, share turn)."; fi
 
       - name: Create read-only Production dump
         shell: bash
@@ -102,6 +105,9 @@ jobs:
             postgres:17-alpine \
             psql --host=127.0.0.1 --port=55432 --username=postgres --dbname=ihear_restore --set=ON_ERROR_STOP=1 <<'SQL'
           DO $verify$
+          DECLARE
+            channel_table TEXT;
+            channel_rows BOOLEAN;
           BEGIN
             IF to_regclass('public.content_overrides') IS NULL
               OR to_regclass('public.localized_content_overrides') IS NULL
@@ -177,6 +183,16 @@ jobs:
                   RAISE EXCEPTION 'A restored block member link is not a key hash, or staff has one';
                 END IF;
               END IF;
+              -- The room channel (031, 2026-12-05): its tables come back, never its rows.
+              FOR channel_table IN
+                SELECT name FROM unnest(ARRAY['classroom_room_channel', 'classroom_room_board_lines', 'classroom_room_board_parts', 'classroom_room_board_ops']) AS name
+                WHERE to_regclass('public.' || name) IS NOT NULL
+              LOOP
+                EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', channel_table) INTO channel_rows;
+                IF channel_rows THEN
+                  RAISE EXCEPTION 'The room channel''s rows are in this backup (%)', channel_table;
+                END IF;
+              END LOOP;
             END IF;
           END
           $verify$;

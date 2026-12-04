@@ -31,14 +31,17 @@ jobs:
       # data/backup-policy.json (H8): with excludeClassroomData true (option 2), the nine classroom
       # tables keep their structure, constraints, indexes and row level security in this backup,
       # but none of their rows, so this backup does not protect classroom data. False until iHear
-      # approves option 2; an invalid policy file stops the backup.
+      # approves option 2; an invalid policy file stops the backup. Either way the room channel's
+      # rows (031: whiteboard, chat, share turn, kept only for hours) stay out of this backup
+      # (2026-12-05): the policy always gives one option, and none at all stops the backup.
       - name: Read the classroom backup policy
         id: policy
         shell: bash
         run: |
           option="$(node scripts/backup-policy.mjs --pg-dump-option)"
+          test -n "$option" || { echo "The backup policy gave no option: the room channel's rows would be kept"; exit 1; }
           echo "classroom_exclusion=$option" >> "$GITHUB_OUTPUT"
-          if [ -n "$option" ]; then echo "Classroom rows are left out of this backup (H8 option 2)."; else echo "Classroom rows are included in this backup."; fi
+          if [ "$option" = "--exclude-table-data=public.classroom_*" ]; then echo "Classroom rows are left out of this backup (H8 option 2)."; else echo "Classroom rows are included in this backup, except the room channel's (whiteboard, chat, share turn)."; fi
 
       - name: Create read-only logical dump
         shell: bash

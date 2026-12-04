@@ -374,6 +374,9 @@ describe("production operations configuration", () => {
     expect(audit).toContain('migration.version === CLASSROOM_MIGRATION');
     expect(drill).toContain("WHERE version = '028'");
     expect(drill).toContain("Row level security is off on a restored classroom table");
+    // The room channel (031, 2026-12-05): the drill fails on a copy that kept its rows.
+    expect(drill).toContain("The room channel''s rows are in this backup (%)");
+    expect(drill).toContain("ARRAY['classroom_room_channel', 'classroom_room_board_lines', 'classroom_room_board_parts', 'classroom_room_board_ops']");
     expect(drill).toContain("restored_classroom_row_counts");
   });
 
@@ -394,6 +397,10 @@ describe("production operations configuration", () => {
       expect(text, file).toContain("CLASSROOM_EXCLUSION: ${{ steps.policy.outputs.classroom_exclusion }}");
       expect(text, file).toContain("-e CLASSROOM_EXCLUSION \\");
       expect(text, file).toMatch(/does not protect classroom data/);
+      // Whatever the switch says, the room channel's rows stay out (2026-12-05): no option at all stops the run.
+      const guard = `test -n "$option" || { echo "The backup policy gave no option: the room channel's rows would be kept"; exit 1; }`;
+      expect(text, file).toContain(guard);
+      expect(text.indexOf(guard), file).toBeLessThan(text.indexOf('echo "classroom_exclusion=$option"'));
       // The policy is read after the checkout and before the dump.
       expect(text.indexOf("actions/checkout@")).toBeLessThan(text.indexOf("scripts/backup-policy.mjs"));
       expect(text.indexOf("scripts/backup-policy.mjs")).toBeLessThan(text.indexOf("pg_dump"));
@@ -404,16 +411,40 @@ describe("production operations configuration", () => {
 
 describe("the classroom backup policy (H8 option 2)", () => {
   it("accepts only an exact true or false, and names the one pg_dump option it adds", async () => {
-    const { parseBackupPolicy, pgDumpOptionFor, CLASSROOM_EXCLUSION_OPTION } = await import("../scripts/backup-policy.mjs");
+    const { parseBackupPolicy, pgDumpOptionFor, CLASSROOM_EXCLUSION_OPTION, ROOM_CHANNEL_EXCLUSION_OPTION } = await import("../scripts/backup-policy.mjs");
     expect(CLASSROOM_EXCLUSION_OPTION).toBe("--exclude-table-data=public.classroom_*");
-    expect(pgDumpOptionFor(parseBackupPolicy('{ "excludeClassroomData": false }'))).toBe("");
+    expect(ROOM_CHANNEL_EXCLUSION_OPTION).toBe("--exclude-table-data=public.classroom_room_*");
+    expect(pgDumpOptionFor(parseBackupPolicy('{ "excludeClassroomData": false }'))).toBe(ROOM_CHANNEL_EXCLUSION_OPTION);
     expect(pgDumpOptionFor(parseBackupPolicy('{ "excludeClassroomData": true }'))).toBe(CLASSROOM_EXCLUSION_OPTION);
     for (const bad of ["", "{", "[]", "null", '{ "excludeClassroomData": "true" }', '{ "excludeClassroomData": 1 }', '{ "excludeClassroomData": true, "other": 1 }', '{ "exclude": true }']) {
       expect(() => parseBackupPolicy(bad), bad).toThrow(/backup-policy\.json/);
     }
   });
 
-  it("from the command line: nothing while off, the option once on, and a stop on a damaged file", async () => {
+  // 2026-12-05: whatever the switch says, the weekly backup and the monthly drill leave out the room channel's rows.
+  it("the room channel's pattern names exactly 031's four tables and no other table; the classroom pattern covers them too", async () => {
+    const { readdir } = await import("node:fs/promises");
+    const { CLASSROOM_EXCLUSION_OPTION, ROOM_CHANNEL_EXCLUSION_OPTION } = await import("../scripts/backup-policy.mjs");
+    const created = text => [...text.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(?:public\.)?"?([a-z_][a-z0-9_]*)/gi)].map(match => match[1].toLowerCase());
+    // pg_dump's pattern, as PostgreSQL reads it: * is any run of characters, the rest is literal here.
+    const matches = (option, name) => new RegExp(`^${option.split("=public.")[1].replace(/\*/g, ".*")}$`).test(name);
+    const channelFile = "db/room-channel/031_classroom_room_channel.sql";
+    const channel = created(await read(channelFile)).sort();
+    expect(channel).toEqual(["classroom_room_board_lines", "classroom_room_board_ops", "classroom_room_board_parts", "classroom_room_channel"]);
+    for (const name of channel) {
+      expect(matches(ROOM_CHANNEL_EXCLUSION_OPTION, name), name).toBe(true);
+      expect(matches(CLASSROOM_EXCLUSION_OPTION, name), name).toBe(true);
+    }
+    const others = [];
+    for (const file of (await readdir(new URL("../db/", import.meta.url), { recursive: true })).map(item => `db/${item.replace(/\\/g, "/")}`)) {
+      if (file.endsWith(".sql") && file !== channelFile) others.push(...created(await read(file)));
+    }
+    expect(others.length).toBeGreaterThan(30);
+    expect(others).toContain("classroom_lessons");
+    expect(others.filter(name => matches(ROOM_CHANNEL_EXCLUSION_OPTION, name))).toEqual([]);
+  });
+
+  it("from the command line: the room channel's option while off, the classroom option once on, and a stop on a damaged file", async () => {
     const { spawnSync } = await import("node:child_process");
     const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
@@ -425,7 +456,8 @@ describe("the classroom backup policy (H8 option 2)", () => {
         await writeFile(file, text);
         return spawnSync(process.execPath, ["scripts/backup-policy.mjs", "--pg-dump-option", "--file", file], { encoding: "utf8" });
       };
-      expect(spawnSync(process.execPath, ["scripts/backup-policy.mjs", "--pg-dump-option"], { encoding: "utf8" })).toMatchObject({ status: 0, stdout: "" });
+      expect(spawnSync(process.execPath, ["scripts/backup-policy.mjs", "--pg-dump-option"], { encoding: "utf8" })).toMatchObject({ status: 0, stdout: "--exclude-table-data=public.classroom_room_*" });
+      expect(await run('{ "excludeClassroomData": false }')).toMatchObject({ status: 0, stdout: "--exclude-table-data=public.classroom_room_*" });
       expect(await run('{ "excludeClassroomData": true }')).toMatchObject({ status: 0, stdout: "--exclude-table-data=public.classroom_*" });
       const damaged = await run('{ "excludeClassroomData": "yes" }');
       expect(damaged.status).toBe(1);
@@ -444,6 +476,7 @@ describe("the classroom backup policy (H8 option 2)", () => {
     try {
       // A file whose name the unquoted pattern would match must not change anything.
       await writeFile(path.join(dir, "--exclude-table-data=public.classroom_x"), "");
+      await writeFile(path.join(dir, "--exclude-table-data=public.classroom_room_x"), "");
       for (const file of [".github/workflows/weekly-postgres-backup.yml", ".github/workflows/monthly-restore-drill.yml"]) {
         const line = (await read(file)).split("\n").find(item => item.includes("sh -eu -c 'pg_dump "));
         const command = /sh -eu -c '(.+)'\s*$/.exec(line)[1];
@@ -454,6 +487,9 @@ describe("the classroom backup policy (H8 option 2)", () => {
         expect(off.filter(arg => /classroom/.test(arg)), file).toEqual([]);
         expect(on.filter(arg => /classroom/.test(arg)), file).toEqual(["--exclude-table-data=public.classroom_*"]);
         expect(on.length, file).toBe(off.length + 1);
+        const channel = argsOf({ CLASSROOM_EXCLUSION: "--exclude-table-data=public.classroom_room_*" });
+        expect(channel.filter(arg => /classroom/.test(arg)), file).toEqual(["--exclude-table-data=public.classroom_room_*"]);
+        expect(channel.length, file).toBe(off.length + 1);
         expect(off).toContain("--exclude-table-data=public.api_rate_limits");
       }
     } finally {
