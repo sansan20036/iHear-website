@@ -6,7 +6,9 @@
 // tick moves about 8 MB. Now the overview and the fixed rooms' page both tick whether or not they are
 // in front (a browser slows a hidden page's timer to about once a minute), a tick that had to stop
 // part-way through a recording is followed by another at once, and closing the page while a recording
-// is still on its way asks first.
+// is still on its way asked first. 2026-12-04: the database's scheduler (pg_cron, every 5 minutes, see
+// db/recording-watch/scheduler.sql) now calls the scheduled tick, so a recording reaches Drive with no
+// page open; the pages still tick (it goes faster while one is open), but closing them no longer asks.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -75,14 +77,6 @@ export function useFilingTicker({ every }: { every: number | null }) {
     const timer = setInterval(() => void tick(), every);
     return () => clearInterval(timer);
   }, [every, tick]);
-
-  // Closing or leaving the page while a recording is still on its way to Drive asks first.
-  useEffect(() => {
-    if (filingOpen <= 0) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [filingOpen]);
 
   return { tick, filingOpen, tickFailed };
 }
