@@ -496,4 +496,54 @@ describe("the classroom backup policy (H8 option 2)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  // 2026-12-05: the weekly backup's second guard. Whatever the policy gave, the dump's own table of contents
+  // is read before anything is encrypted: room-channel rows in it stop the run and nothing is kept.
+  it("the weekly backup reads the dump's table of contents before encrypting and stops on room-channel rows", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { workflowStepRun } = await import("./helpers/workflow-step.mjs");
+    const text = (await read(".github/workflows/weekly-postgres-backup.yml")).replace(/\r\n/g, "\n");
+    const name = "Check the dump holds no room-channel rows";
+    const check = workflowStepRun(text, name);
+    expect(check).toContain('if grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt; then');
+    // After the dump and its list, before the encryption; the working files go whatever happens.
+    expect(text.indexOf("pg_restore --list /backup/production-public.dump > backup-output/restore-list.txt")).toBeLessThan(text.indexOf(`- name: ${name}`));
+    expect(text.indexOf(`- name: ${name}`)).toBeLessThan(text.indexOf("- name: Encrypt logical dump"));
+    expect(text).toContain("      - name: Remove working files\n        if: always()\n        shell: bash\n        run: rm -rf backup-output\n");
+    const dir = await mkdtemp(path.join(tmpdir(), "ihear-channel-list-"));
+    try {
+      await mkdir(path.join(dir, "backup-output"));
+      const list = path.join(dir, "backup-output", "restore-list.txt");
+      // As the runner's bash runs a step.
+      const run = async content => {
+        if (content === null) await rm(list, { force: true }); else await writeFile(list, content);
+        return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", check], { cwd: dir, encoding: "utf8" });
+      };
+      // The tables themselves are listed (TABLE); only their rows (TABLE DATA) count. classroom_rooms is no room-channel table.
+      const clean = [
+        ";",
+        "; Archive created at 2026-12-06 18:15:02 UTC",
+        "3401; 1259 16500 TABLE public classroom_room_channel postgres",
+        "3402; 1259 16510 TABLE public classroom_room_board_lines postgres",
+        "3550; 0 16400 TABLE DATA public classroom_lessons postgres",
+        "3551; 0 16420 TABLE DATA public classroom_rooms postgres",
+      ].join("\n") + "\n";
+      expect(await run(clean)).toMatchObject({ status: 0, stdout: "The dump holds no room-channel rows.\n" });
+      for (const table of ["classroom_room_channel", "classroom_room_board_lines", "classroom_room_board_parts", "classroom_room_board_ops"]) {
+        const refused = await run(`${clean}3600; 0 16600 TABLE DATA public ${table} postgres\n`);
+        expect(refused.status, table).toBe(1);
+        expect(refused.stdout, table).toBe("The dump holds the room channel's rows (031): nothing is kept\n");
+      }
+      for (const missing of ["", null]) {
+        const refused = await run(missing);
+        expect(refused.status, String(missing)).toBe(1);
+        expect(refused.stdout, String(missing)).toBe("The dump's table of contents is missing or empty: nothing is kept\n");
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

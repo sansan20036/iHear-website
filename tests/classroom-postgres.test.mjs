@@ -13,6 +13,7 @@ import { createPostgresClassroomStore } from '../lib/classroom-store';
 import { dedupeKeyOf, fileRecording, ingestFacts, ingestHostReport, ingestWebhook, signZoomRequest, storeEvent } from '../tools/recording-pathway/classroom/webhook-ingest.mjs';
 import { createDrive, syntheticDownload } from '../tools/recording-pathway/test/fake-classroom-store.mjs';
 import { classroomStoreContract, contractLesson } from './helpers/classroom-store-contract.mjs';
+import { workflowStepRun } from './helpers/workflow-step.mjs';
 
 // Migration 028 and the PostgreSQL classroom store on a localhost-only disposable PostgreSQL,
 // created and removed by this test. It never loads .env, uses an inherited database URL or
@@ -865,6 +866,25 @@ describe('backups, the restore check, the monthly drill and the audit with the c
     const refused = psql('classroom_channel_full', drillSql());
     expect(refused.status).not.toBe(0);
     expect(refused.output).toMatch(/The room channel's rows are in this backup \(classroom_room_/);
+    // The weekly backup's own check (2026-12-05) on each dump's real table of contents: the policy's dump has
+    // no room-channel rows and passes; the one that kept them is stopped before anything is encrypted.
+    const listOf = name => docker(['exec', container, 'pg_restore', '--list', `/tmp/${name}.dump`]);
+    const channelRows = list => list.split('\n').filter(line => line.includes('TABLE DATA public classroom_room_')).length;
+    expect(channelRows(listOf('classroom_channel_backup'))).toBe(0);
+    expect(channelRows(listOf('classroom_channel_full'))).toBe(4);
+    const check = workflowStepRun(readFileSync('.github/workflows/weekly-postgres-backup.yml', 'utf8'), 'Check the dump holds no room-channel rows');
+    const listDir = await mkdtemp(path.join(os.tmpdir(), 'ihear-channel-list-'));
+    try {
+      await mkdir(path.join(listDir, 'backup-output'));
+      const runCheck = async list => {
+        await writeFile(path.join(listDir, 'backup-output', 'restore-list.txt'), list);
+        return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', check], { cwd: listDir, encoding: 'utf8', windowsHide: true });
+      };
+      expect(await runCheck(listOf('classroom_channel_backup'))).toMatchObject({ status: 0, stdout: 'The dump holds no room-channel rows.\n' });
+      expect(await runCheck(listOf('classroom_channel_full'))).toMatchObject({ status: 1, stdout: "The dump holds the room channel's rows (031): nothing is kept\n" });
+    } finally {
+      await rm(listDir, { recursive: true, force: true });
+    }
   }, 120000);
 });
 

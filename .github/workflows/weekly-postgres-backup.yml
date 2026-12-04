@@ -61,6 +61,15 @@ jobs:
             postgres:17-alpine \
             pg_restore --list /backup/production-public.dump > backup-output/restore-list.txt
 
+      - name: Check the dump holds no room-channel rows
+        shell: bash
+        run: |
+          # 2026-12-05: whatever the policy gave, a dump that holds the room channel's rows (031: whiteboard,
+          # chat, share turn) is never encrypted or kept; the working files are removed at the end either way.
+          test -s backup-output/restore-list.txt || { echo "The dump's table of contents is missing or empty: nothing is kept"; exit 1; }
+          if grep -q "TABLE DATA public classroom_room_" backup-output/restore-list.txt; then echo "The dump holds the room channel's rows (031): nothing is kept"; exit 1; fi
+          echo "The dump holds no room-channel rows."
+
       - name: Encrypt logical dump
         shell: bash
         run: |
