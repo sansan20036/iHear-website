@@ -622,7 +622,8 @@ try {
     await admin.goto(`${origin}/admin/classrooms`);
     await expect(admin.locator('.classroom-card', { hasText: 'ROOM-' }).first()).toBeVisible();
     await expect(admin.locator('[data-overview-intro]')).toHaveAttribute('data-overview-intro', 'rooms');
-    await expect(admin.locator('[data-overview-intro]')).toContainText('有錄影的課結束後，請讓這一頁開著');
+    await expect(admin.locator('[data-overview-intro]')).toContainText('有錄影的課結束後，網站會自動把錄影存進 Google 雲端硬碟');
+    await expect(admin.locator('[data-overview-intro]')).not.toContainText('請讓這一頁開著');
     await expect(admin.locator('[data-add-lesson], .classroom-add-panel, .classroom-lessons')).toHaveCount(0);
     await expect(admin.getByText('也顯示固定教室的課')).toHaveCount(0);
     await expect(admin.locator('[data-hidden-room-lessons]')).toHaveCount(0);
@@ -673,7 +674,7 @@ try {
   // 2026-12-03 (Room2's 2-hour recording waited for hours: the overview ticked only while it was in front,
   // and nothing else moves a recording to Drive). The server's answers are played here (a recording that
   // needs several ticks cannot be made slow enough on this computer): what is checked is the pages.
-  await check('R12', '錄影還在存進 Google 雲端硬碟時：被別的視窗蓋住的「固定教室」頁照樣推進，一次沒搬完就馬上再推一次；頁面寫「還有 1 堂課的錄影還沒存進 Google 雲端硬碟」，這時關頁面會先問；存完那行字就消失；被蓋住的總覽照樣推進，只是不重讀課程', async () => {
+  await check('R12', '錄影還在存進 Google 雲端硬碟時：被別的視窗蓋住的「固定教室」頁照樣推進，一次沒搬完就馬上再推一次；頁面寫「還有 1 堂課的錄影還沒存進 Google 雲端硬碟」和「不用開著這一頁」；存完那行字就消失；被蓋住的總覽照樣推進，只是不重讀課程；錄影還在存的時候關掉頁面也不會先問（網站的排程每 5 分鐘自己存）', async () => {
     const page = await (await context({ email: owner })).newPage();
     page.on('console', message => { if (message.type() === 'error' && !expectedRefusal(message.text()) && !expectedDriveCardAnswer(message)) report.pageProblems.push(`owner-filing: ${message.text()}`); });
     page.on('pageerror', error => report.pageProblems.push(`owner-filing: ${error.message}`));
@@ -698,25 +699,27 @@ try {
     const notice = page.locator('[data-filing-open]');
     await expect(notice).toHaveAttribute('data-filing-open', '1');
     await expect(notice).toContainText('還有 1 堂課的錄影還沒存進 Google 雲端硬碟');
+    await expect(notice).toContainText('不用開著這一頁');
     await shot(page, 'r12-filing-open');
-    // Closing now asks first (the browser's own question; it needs the page to have been used once).
-    await page.locator('h1').click();
-    await page.close({ runBeforeUnload: true });
-    await expect.poll(() => dialogs).toEqual(['beforeunload']);
-    expect(page.isClosed()).toBe(false);
     // Filed: the next tick (every 15 seconds, also while hidden) says so and the line goes.
     after = { continued: 0, filingOpen: 0 };
     await expect(notice).toHaveCount(0, { timeout: 20_000 });
     // The overview, hidden too: it ticks on, and reads its lessons only once (on opening).
     const readsAtOpening = reads.length;
     await page.goto(`${origin}/admin/classrooms`);
-    await expect(page.locator('[data-overview-intro]')).toContainText('可以切到別的分頁或視窗');
+    await expect(page.locator('[data-overview-intro]')).toContainText('不用開著這一頁');
     await expect.poll(() => reads.length).toBe(readsAtOpening + 1);
     const before = { ticks: ticks.length, reads: reads.length };
     await expect.poll(() => ticks.length - before.ticks, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
     expect(reads.length - before.reads).toBe(0);
-    expect(dialogs).toEqual(['beforeunload']);
-    await page.close();
+    // 2026-12-04 (the database's scheduler files every 5 minutes): with a recording still on its way,
+    // closing the page no longer asks first (the browser would ask only after the page was used once).
+    after = { continued: 0, filingOpen: 1 };
+    await expect(page.locator('[data-filing-open]')).toContainText('不用開著這一頁', { timeout: 20_000 });
+    await page.locator('h1').click();
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => page.isClosed()).toBe(true);
+    expect(dialogs).toEqual([]);
   });
 
   // 2026-12-03 (the user: 「選英文(EN)，還是顯示中文」): the fixed rooms' page speaks the admin's language.
