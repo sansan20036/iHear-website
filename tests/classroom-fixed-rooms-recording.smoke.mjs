@@ -33,10 +33,16 @@ async function check(id, name, action) {
 const context = options => localContext(browser, origin, { external: report.externalRequests, secret, locale: 'zh-TW', ...options });
 // After the lesson ends, each page's next ask is refused (403) and it leaves: expected, not a problem.
 let lessonOver = false;
+// The Drive card (2026-11-29, after this script) asks its API on every load of the owner's page; a site
+// without the site's own Drive grant (this one files locally) answers 404 and the card stays hidden, by
+// design. Only that one address's 404 is expected, as in the fixed-rooms and bulk smokes.
+const expectedDriveCardAnswer = message => /status of 404/.test(message.text())
+  && new URL(message.location().url || 'about:blank', origin).pathname === '/api/admin/classrooms/drive';
 function watch(page, who) {
   page.on('console', message => {
     if (message.type() !== 'error') return;
     if (lessonOver && /Failed to load resource: the server responded with a status of (403|409|410)/.test(message.text())) return;
+    if (expectedDriveCardAnswer(message)) return;
     report.pageProblems.push(`${who}: ${message.text()}`);
   });
   page.on('pageerror', error => report.pageProblems.push(`${who}: ${error.message}`));
