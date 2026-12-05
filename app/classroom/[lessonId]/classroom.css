@@ -26,10 +26,12 @@
 .classroom-room-primary { background:var(--room-accent); color:#fff; border:1px solid var(--room-accent); }
 .classroom-room-primary:disabled { opacity:.6; cursor:progress; }
 .classroom-room-secondary { background:var(--room-surface); color:var(--room-ink); border:1px solid var(--room-line); }
-.classroom-room-facts { margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
-.classroom-room-facts div { background:var(--room-surface); border:1px solid var(--room-line); border-radius:12px; padding:10px 12px; }
-.classroom-room-facts dt { color:var(--room-muted); font-size:13px; }
-.classroom-room-facts dd { margin:2px 0 0; font-weight:700; overflow-wrap:anywhere; }
+/* 2026-12-06: the device facts look like the lesson's facts but keep their own class, so that
+   .classroom-room-facts still names the lesson's facts alone (two smokes find them by it). */
+.classroom-room-facts, .room2-device-facts { margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.classroom-room-facts div, .room2-device-facts div { background:var(--room-surface); border:1px solid var(--room-line); border-radius:12px; padding:10px 12px; }
+.classroom-room-facts dt, .room2-device-facts dt { color:var(--room-muted); font-size:13px; }
+.classroom-room-facts dd, .room2-device-facts dd { margin:2px 0 0; font-weight:700; overflow-wrap:anywhere; }
 .classroom-room .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* Connection and recording in words, always in sight. */
@@ -308,7 +310,7 @@
 .room2-state-icon .classroom-room-icon { width: 20px; height: 20px; color: var(--room-muted); }
 .room2-hand-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--room-note-bg); color: var(--room-note); font-size: 12px; font-weight: 800; }
 .room2-hand-tag .classroom-room-icon { width: 16px; height: 16px; }
-.room2-info .classroom-room-facts { grid-template-columns: minmax(0, 1fr); }
+.room2-info .classroom-room-facts, .room2-info .room2-device-facts { grid-template-columns: minmax(0, 1fr); }
 .room2-info .classroom-room-card { padding: 12px 14px; }
 .room2-info h3 { font-size: 16px; }
 
