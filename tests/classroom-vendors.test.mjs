@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { CLASSROOM_CAPABILITIES, classroomDeviceOf, deviceLimits } from "../lib/classroom-capabilities";
+import { CLASSROOM_CAPABILITIES, classroomBrowserOf, classroomDeviceOf, deviceLimits, shareBlockOf } from "../lib/classroom-capabilities";
 import { handCommand, ROOM_NEWS_COMMAND } from "../lib/classroom-chat";
 import { hostReportFor, LcicEmbedAdapter, LCIC_FRAME_PERMISSIONS, MediaAdapterUnavailableError, ownVideoRatio, videoRatioOf, ZoomVideoSdkMediaAdapter, zoomDisplayNameOf } from "../lib/classroom-media";
 import { ClassroomProviderUnavailableError, classroomProvider } from "../lib/classroom-provider";
@@ -2449,6 +2449,87 @@ describe("device limits", () => {
     expect(lcicPhone).toMatchObject({ whiteboard: "unknown", documents: "unknown", screenShare: "none", recording: "limited" });
     expect(deviceLimits("tencent-lcic", "desktop").map(limit => limit.name)).toEqual(["fileTransfer", "recording"]);
     expect(Object.values(CLASSROOM_CAPABILITIES.synthetic).every(row => Object.values(row).every(cell => cell.level === "simulated"))).toBe(true);
+  });
+});
+
+// 2026-12-06 (the user: 「先在本機做前兩項」): the browser shown beside the device kind in the lesson's
+// information. Published user-agent shapes of each browser; app browsers and the browsers common in
+// mainland China carry the usual browsers' names too, so they must win.
+describe("the browser's name for the lesson's information", () => {
+  test.each([
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "chrome"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/130.0.6723.31 Safari/537.36", "chrome"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0", "edge"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 OPR/115.0.0.0", "opera"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15", "safari"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:131.0) Gecko/20100101 Firefox/131.0", "firefox"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1", "safari"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1", "chrome"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/131.0 Mobile/15E148 Safari/605.1.15", "firefox"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/130.0.2849.80 Version/17.0 Mobile/15E148 Safari/604.1", "edge"],
+    ["Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36", "chrome"],
+    ["Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36", "samsung"],
+    ["Mozilla/5.0 (Linux; Android 13; V2219A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 XWEB/1160065 MMWEBSDK/20231202 MMWEBID/2247 MicroMessenger/8.0.47.2560(0x28002F35) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64", "wechat"],
+    ["Mozilla/5.0 (iPad; CPU OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.47(0x18002f2c) NetType/WIFI Language/zh_CN", "wechat"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.10.0", "line"],
+    ["Mozilla/5.0 (Linux; U; Android 12; zh-cn; PEHM00 Build/SKQ1.210216.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.86 MQQBrowser/14.2 Mobile Safari/537.36 COVC/046701", "qq"],
+    ["Mozilla/5.0 (Linux; U; Android 12; zh-CN; V2154A Build/SP1A.210812.003) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/100.0.4896.58 UCBrowser/15.5.0.1281 Mobile Safari/537.36", "uc"],
+    ["Mozilla/5.0 (Linux; Android 12; HarmonyOS; BAH4-W09; HMSCore 6.13.0.302) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 HuaweiBrowser/15.0.4.312 Safari/537.36", "huawei"],
+    ["Mozilla/5.0 (Tablet; OpenHarmony 4.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 HuaweiBrowser/5.0.4.300", "huawei"],
+    ["Mozilla/5.0 (Linux; U; Android 13; zh-cn; 2211133C Build/TKQ1.220905.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.118 Mobile Safari/537.36 XiaoMi/MiuiBrowser/17.9.20807 swan-mibrowser", "xiaomi"],
+    ["Mozilla/5.0 (Linux; U; Android 13; zh-CN; 22081212C Build/TKQ1.220829.002) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/100.0.4896.58 Quark/6.11.2.531 Mobile Safari/537.36", "quark"],
+    ["Mozilla/5.0 (Linux; Android 13; V2241A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/97.0.4692.98 Mobile Safari/537.36 T7/13.52 SP-engine/2.91.0 baiduboxapp/13.52.0.10 (Baidu; P1 13) NABar/1.0", "baidu"],
+    // An app's own web view that names no browser, and nothing at all.
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", "other"],
+    ["", "other"],
+  ])("%s → %s", (agent, browser) => {
+    expect(classroomBrowserOf(agent)).toBe(browser);
+  });
+
+  test("every browser has its name in the three languages", async () => {
+    const { vendorCopy } = await import("../app/classroom/[lessonId]/classroom-copy");
+    const browsers = ["wechat", "line", "qq", "uc", "huawei", "xiaomi", "quark", "baidu", "samsung", "edge", "opera", "firefox", "chrome", "safari", "other"];
+    for (const words of Object.values(vendorCopy)) {
+      expect(Object.keys(words.browsers).sort()).toEqual([...browsers].sort());
+      expect(Object.values(words.browsers).every(name => typeof name === "string" && name.length > 0)).toBe(true);
+      expect(Object.keys(words.shareWhyShort).sort()).toEqual(["browser", "busy", "locked"]);
+      expect(words.cannotShare("X")).toContain("X");
+    }
+    expect(vendorCopy.zhHant.cannotShare(vendorCopy.zhHant.noShareHere)).toBe("不行：這台裝置不能分享畫面；要展示教材請改用電腦。");
+  });
+});
+
+// Why the share button is off, in words (2026-12-06). It must be off exactly as before: the old rule
+// was "not connected, or not a computer, or Zoom says the browser cannot, or someone else's share or
+// turn"; only the reason it gives is new.
+describe("why sharing is off", () => {
+  const base = { device: "desktop", browserCanShare: true, connected: true, turnBusy: false, zoomSaysNo: false, receiving: false };
+
+  test("in the order a person can act on it", () => {
+    expect(shareBlockOf(base)).toBe("none");
+    expect(shareBlockOf({ ...base, device: "phone", browserCanShare: false, connected: false, turnBusy: true })).toBe("device");
+    expect(shareBlockOf({ ...base, device: "tablet" })).toBe("device");
+    expect(shareBlockOf({ ...base, browserCanShare: false, connected: false, turnBusy: true })).toBe("browser");
+    expect(shareBlockOf({ ...base, connected: false, turnBusy: true, zoomSaysNo: true, receiving: true })).toBe("connecting");
+    expect(shareBlockOf({ ...base, turnBusy: true })).toBe("busy");
+    expect(shareBlockOf({ ...base, zoomSaysNo: true, receiving: true })).toBe("busy");
+    // Zoom says no while nobody else's share is here: only a host-only share setting does that.
+    expect(shareBlockOf({ ...base, zoomSaysNo: true })).toBe("locked");
+    expect(shareBlockOf({ ...base, zoomSaysNo: true, turnBusy: true })).toBe("busy");
+    // Someone else's share on the page alone (another one may start: Zoom lets several) stops nothing.
+    expect(shareBlockOf({ ...base, receiving: true })).toBe("none");
+  });
+
+  test("off exactly when the earlier rule kept the button off, in every case", () => {
+    const flags = [true, false];
+    let cases = 0;
+    for (const device of ["desktop", "tablet", "phone"]) for (const browserCanShare of flags) for (const connected of flags)
+      for (const turnBusy of flags) for (const zoomSaysNo of flags) for (const receiving of flags) {
+        const before = !connected || device !== "desktop" || !browserCanShare || zoomSaysNo || turnBusy;
+        expect(shareBlockOf({ device, browserCanShare, connected, turnBusy, zoomSaysNo, receiving }) !== "none").toBe(before);
+        cases += 1;
+      }
+    expect(cases).toBe(96);
   });
 });
 
