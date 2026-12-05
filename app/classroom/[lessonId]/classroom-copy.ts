@@ -1,4 +1,4 @@
-import type { CapabilityName, ClassroomDevice } from "../../../lib/classroom-capabilities";
+import type { CapabilityName, ClassroomBrowser, ClassroomDevice } from "../../../lib/classroom-capabilities";
 import type { ConnectionState, DeviceKind, DeviceProblem, DeviceState, MediaSystemCheck, SoundProblem, SyntheticScenario } from "../../../lib/classroom-media";
 
 // The room's words in English, Traditional and Simplified Chinese (moved here unchanged from
@@ -22,6 +22,15 @@ export const vendorCopy = {
     sharing: "你正在分享畫面。", receiving: "正在顯示對方分享的畫面。", presenting: "你正在主持白板，對方會同時看到。", viewing: "正在顯示小老師的白板。",
     shareHint: "教材（PDF、PPT）：先在這台電腦打開檔案，再按「分享畫面」，選擇那個視窗或瀏覽器分頁。",
     noShareHere: "這台裝置不能分享畫面；要展示教材請改用電腦。",
+    // 2026-12-06: why sharing is off, in words where it shows (under a grey share button, in the menu
+    // of a phone or tablet), and in the lesson's information the device and browser this page sees.
+    shareWhyShort: { busy: "別人在分享", locked: "暫時不能分享", browser: "瀏覽器不支援" },
+    shareNoBrowser: "這個瀏覽器不能分享畫面；要分享教材，請改用電腦上的 Chrome 或 Edge。",
+    shareLocked: "Zoom 現在設定成只有主持人能分享畫面。",
+    thisDevice: "這台裝置",
+    browsers: { wechat: "微信", line: "LINE", qq: "QQ 瀏覽器", uc: "UC 瀏覽器", huawei: "華為瀏覽器", xiaomi: "小米瀏覽器", quark: "夸克", baidu: "百度", samsung: "Samsung Internet", edge: "Edge", opera: "Opera", firefox: "Firefox", chrome: "Chrome", safari: "Safari", other: "其他瀏覽器" } as Record<ClassroomBrowser, string>,
+    canShare: "可以（同一時間只能一個人分享）",
+    cannotShare: (why: string) => `不行：${why}`,
     // 2026-12-03: marks on the shared screen (Zoom's annotation), the tools beside it.
     marks: {
       bar: "在分享的畫面上畫記號", start: "畫記", stop: "結束畫記", refused: "現在不能在分享的畫面上畫記號：分享的人可能還沒允許，或分享已經結束。",
@@ -69,6 +78,13 @@ export const vendorCopy = {
     sharing: "You are sharing your screen.", receiving: "Showing the other person’s shared screen.", presenting: "You are presenting the whiteboard; the other person sees it too.", viewing: "Showing the tutor’s whiteboard.",
     shareHint: "Materials (PDF, PPT): open the file on this computer first, then choose Share screen and pick that window or browser tab.",
     noShareHere: "This device cannot share its screen; use a computer to show materials.",
+    shareWhyShort: { busy: "In use", locked: "Not now", browser: "Not supported" },
+    shareNoBrowser: "This browser cannot share its screen; to share materials, use Chrome or Edge on a computer.",
+    shareLocked: "Zoom is set to let only the host share the screen now.",
+    thisDevice: "This device",
+    browsers: { wechat: "WeChat", line: "LINE", qq: "QQ Browser", uc: "UC Browser", huawei: "Huawei Browser", xiaomi: "Xiaomi Browser", quark: "Quark", baidu: "Baidu", samsung: "Samsung Internet", edge: "Edge", opera: "Opera", firefox: "Firefox", chrome: "Chrome", safari: "Safari", other: "another browser" } as Record<ClassroomBrowser, string>,
+    canShare: "Yes (one person shares at a time)",
+    cannotShare: (why: string) => `No: ${why}`,
     marks: {
       bar: "Draw on the shared screen", start: "Draw", stop: "Stop drawing", refused: "You cannot draw on the shared screen now: the person sharing may not have allowed it yet, or the share has ended.",
       tools: { pointer: "Pointer (no drawing)", pen: "Pen", highlighter: "Highlighter", vanishing: "Vanishing pen", arrow: "Arrow", rectangle: "Box", ellipse: "Circle", check: "Tick", cross: "Cross", star: "Star", question: "Question mark", spotlight: "Spotlight", eraser: "Eraser" },
@@ -113,6 +129,13 @@ export const vendorCopy = {
     sharing: "你正在共享屏幕。", receiving: "正在显示对方共享的屏幕。", presenting: "你正在主持白板，对方会同时看到。", viewing: "正在显示小老师的白板。",
     shareHint: "教材（PDF、PPT）：先在这台电脑打开文件，再按“共享屏幕”，选择那个窗口或浏览器标签页。",
     noShareHere: "这台设备不能共享屏幕；要展示教材请改用电脑。",
+    shareWhyShort: { busy: "别人在共享", locked: "暂时不能共享", browser: "浏览器不支持" },
+    shareNoBrowser: "这个浏览器不能共享屏幕；要共享教材，请改用电脑上的 Chrome 或 Edge。",
+    shareLocked: "Zoom 现在设置成只有主持人能共享屏幕。",
+    thisDevice: "这台设备",
+    browsers: { wechat: "微信", line: "LINE", qq: "QQ 浏览器", uc: "UC 浏览器", huawei: "华为浏览器", xiaomi: "小米浏览器", quark: "夸克", baidu: "百度", samsung: "Samsung Internet", edge: "Edge", opera: "Opera", firefox: "Firefox", chrome: "Chrome", safari: "Safari", other: "其他浏览器" } as Record<ClassroomBrowser, string>,
+    canShare: "可以（同一时间只能一个人共享）",
+    cannotShare: (why: string) => `不行：${why}`,
     marks: {
       bar: "在共享的屏幕上画标记", start: "画标记", stop: "结束画标记", refused: "现在不能在共享的屏幕上画标记：共享的人可能还没允许，或共享已经结束。",
       tools: { pointer: "鼠标（不画）", pen: "画笔", highlighter: "荧光笔", vanishing: "会消失的笔", arrow: "箭头", rectangle: "方框", ellipse: "圆形", check: "打勾", cross: "打叉", star: "星星", question: "问号", spotlight: "聚光灯", eraser: "橡皮擦" },
