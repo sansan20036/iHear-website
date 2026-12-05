@@ -1815,7 +1815,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
               {lcic && <p className="classroom-room-note" role="note">{v.lcicNote}{session.current?.recordingDisabled ? ` ${v.lcicRecordingOff}` : ""}</p>}
               {/* 2026-12-06: the device kind and the browser this page sees, and whether it can share at
                   all, always in view (the limits below stay folded): one screenshot tells them. */}
-              <dl className="classroom-room-facts room2-device-facts" data-device-facts={device} data-browser={browser}>
+              <dl className="room2-device-facts" data-device-facts={device} data-browser={browser}>
                 <div><dt>{v.thisDevice}</dt><dd>{v.device[device]}・{v.browsers[browser]}</dd></div>
                 {shareTools && (
                   <div data-share-here={shareHere}>
