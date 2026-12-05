@@ -78,6 +78,65 @@ export function classroomDeviceOf(userAgent: string, maxTouchPoints = 0): Classr
   return "desktop";
 }
 
+// 2026-12-06 (the user: 「先在本機做前兩項」, after a teacher's tutors saw a grey share button and nobody
+// could tell why): the browser as its user agent names it, shown beside the device kind in the
+// lesson's information, so that one screenshot tells which device and browser the page saw. Only
+// for showing; never for deciding anything. App browsers (WeChat, LINE) and the browsers common in
+// mainland China first: they carry the names of the usual browsers too (Edge also says Chrome and
+// Safari; Chrome says Safari).
+export type ClassroomBrowser = "wechat" | "line" | "qq" | "uc" | "huawei" | "xiaomi" | "quark" | "baidu"
+  | "samsung" | "edge" | "opera" | "firefox" | "chrome" | "safari" | "other";
+
+const BROWSER_NAMES: ReadonlyArray<[ClassroomBrowser, RegExp]> = [
+  ["wechat", /MicroMessenger\//i],
+  ["line", /\bLine\//],
+  ["qq", /M?QQBrowser\//],
+  ["uc", /UCBrowser\/|UCWEB/],
+  ["huawei", /HuaweiBrowser\//i],
+  ["xiaomi", /MiuiBrowser\//],
+  ["quark", /Quark\//],
+  ["baidu", /baiduboxapp\/|baidubrowser\//i],
+  ["samsung", /SamsungBrowser\//],
+  ["edge", /Edg(e|A|iOS)?\//],
+  ["opera", /OPR\/|OPiOS\/|Opera/],
+  ["firefox", /Firefox\/|FxiOS\//],
+  ["chrome", /Chrome\/|CriOS\//],
+  ["safari", /Version\/[\d.]+.*Safari\//],
+];
+
+export function classroomBrowserOf(userAgent: string): ClassroomBrowser {
+  return BROWSER_NAMES.find(([, pattern]) => pattern.test(userAgent))?.[0] ?? "other";
+}
+
+// Why this page cannot share its screen now, in the order a person can act on it: a phone or a
+// tablet never shares (browsers there cannot); a computer whose browser Zoom says cannot; not
+// connected (yet, or again); someone else shares, or the share turn is someone else's or was just
+// handed to someone else ("busy"); Zoom says no while nobody else shares, which only a host-only
+// share setting does ("locked"). "none": the share button works. It is "none" exactly when the
+// button's earlier rule let it work (not connected, not a computer, the browser's no, or busy).
+export type ShareBlock = "none" | "device" | "browser" | "connecting" | "busy" | "locked";
+
+export function shareBlockOf(input: {
+  device: ClassroomDevice;
+  // Zoom's own check of this browser said it can share, or has not answered (the button waits for no
+  // answer, as before).
+  browserCanShare: boolean;
+  connected: boolean;
+  // The share turn is someone else's or offered to someone else (fixed rooms with the turn).
+  turnBusy: boolean;
+  // Zoom says this ordinary participant may not share now (fixed rooms).
+  zoomSaysNo: boolean;
+  // Someone else's share is on this page.
+  receiving: boolean;
+}): ShareBlock {
+  if (input.device !== "desktop") return "device";
+  if (!input.browserCanShare) return "browser";
+  if (!input.connected) return "connecting";
+  if (input.turnBusy || (input.zoomSaysNo && input.receiving)) return "busy";
+  if (input.zoomSaysNo) return "locked";
+  return "none";
+}
+
 /** The capabilities that are not fully available on this device, for the room's notice. */
 export function deviceLimits(provider: string, device: ClassroomDevice) {
   const table = CLASSROOM_CAPABILITIES[provider as keyof typeof CLASSROOM_CAPABILITIES];
