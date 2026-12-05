@@ -338,6 +338,13 @@
 .room2-menu [role^="menuitem"]:hover:not(:disabled), .room2-menu [role^="menuitem"]:focus-visible { background: var(--room-subtle); }
 .room2-menu [aria-checked="true"] { color: var(--room-accent); }
 .room2-menu [role^="menuitem"]:disabled { opacity: .5; cursor: not-allowed; }
+/* 2026-12-06: the share item on a phone or tablet stays off but says why beneath its name, readable
+   (the icon shows it is off); the menu stays inside a narrow screen. */
+.room2-menu { max-width: min(300px, calc(100vw - 16px)); }
+.room2-menu [role^="menuitem"][data-share-why]:disabled { opacity: 1; color: var(--room-muted); }
+.room2-menu [data-share-why] .classroom-room-icon { opacity: .5; }
+.room2-menu-words { display: grid; gap: 2px; }
+.room2-menu-why { font-size: 12px; font-weight: 600; line-height: 1.4; white-space: normal; }
 
 /* The test classroom's simulation controls, below the room. */
 .room2 > .classroom-room-simulator { margin: 16px 18px 24px; }
