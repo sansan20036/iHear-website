@@ -251,7 +251,12 @@ try {
   await check('R3b', 'D-14：教學功能大家一樣：電腦上每個人都有「分享畫面」，別人分享時不能搶；白板只在 Zoom 允許時出現，自己開的白板一定能關；教室頁沒有任何管理按鈕', async () => {
     const shareButton = kyle.locator('[data-tool="share"]');
     const boardButton = kyle.locator('[data-tool="whiteboard"]');
+    // 2026-12-06 (the user: 「先在本機做前兩項」): a grey share button says why in the word under its
+    // icon, not only on hover; the whole sentence stays its name.
+    const shareWord = shareButton.locator('.classroom-room-iconlabel');
     await expect(shareButton).toBeEnabled();
+    await expect(shareButton).toHaveAttribute('data-share-why', 'none');
+    await expect(shareWord).toHaveText('分享畫面');
     await expect(boardButton).toHaveCount(0);
     const panel = kyle.locator('details.classroom-room-simulator');
     await panel.locator('summary').click();
@@ -259,8 +264,13 @@ try {
     await play('對方分享畫面');
     await expect(shareButton).toBeDisabled();
     await expect(shareButton).toHaveAttribute('aria-label', '其他人正在分享畫面；等對方停止分享後，才能分享你的畫面。');
+    await expect(shareButton).toHaveAttribute('data-share-why', 'busy');
+    await expect(shareWord).toHaveText('別人在分享');
+    await shot(kyle, 'r3b-share-busy-word');
     await play('對方停止分享');
     await expect(shareButton).toBeEnabled();
+    await expect(shareButton).toHaveAttribute('data-share-why', 'none');
+    await expect(shareWord).toHaveText('分享畫面');
     await shareButton.click();
     await expect(shareButton).toHaveAttribute('aria-pressed', 'true');
     await shareButton.click();
@@ -289,6 +299,12 @@ try {
       await expect(kyle.locator('.classroom-vendor-stage')).toHaveAttribute('data-covered', '');
       await expect(kyle.locator('.classroom-vendor-stage[hidden]')).toHaveCount(0);
       await shot(kyle, 'r3b-room-board');
+      // Closed again for the room (2026-12-06): R3c's marks show only beside a shared screen on the
+      // stage, never over the room's board; left open, R3c failed with all three switches on (R3c came
+      // 12/03, after this board step of 11/29).
+      await expect(kyle.locator('[data-room-board-toggle]')).toHaveAttribute('aria-label', '關閉白板（全班一起）');
+      await kyle.locator('[data-room-board-toggle]').click();
+      await expect(kyle.locator('[data-room-board-stage]')).toHaveCount(0);
     } else {
     await play('Zoom 讓所有人開白板');
     await expect(boardButton).toBeEnabled();
@@ -313,6 +329,25 @@ try {
     // the lesson (the simulation panel, which names such cases, is closed first).
     await panel.locator('summary').click();
     await expect(kyle.getByRole('button', { name: /放下|請出|結束|移除/ })).toHaveCount(0);
+  });
+
+  // 2026-12-06 (the user: 「先在本機做前兩項」): the lesson's information names the device kind and the
+  // browser this page sees, and whether it can share at all, without unfolding anything.
+  await check('R3s', '課堂資訊直接寫出這台裝置和瀏覽器，以及這台能不能分享畫面', async () => {
+    await kyle.getByRole('button', { name: '更多', exact: true }).click();
+    await expect(kyle.locator('#classroom-more [data-share-why]')).toHaveCount(0);
+    await kyle.getByRole('menuitem', { name: '課堂資訊' }).click();
+    const facts = kyle.locator('[data-device-facts]');
+    await expect(facts).toBeVisible();
+    await expect(facts).toHaveAttribute('data-device-facts', 'desktop');
+    await expect(facts).toHaveAttribute('data-browser', 'chrome');
+    await expect(facts.locator('div').first().locator('dt')).toHaveText('這台裝置');
+    await expect(facts.locator('div').first().locator('dd')).toHaveText('電腦・Chrome');
+    await expect(facts.locator('[data-share-here]')).toHaveAttribute('data-share-here', 'none');
+    await expect(facts.locator('[data-share-here] dd')).toHaveText('可以（同一時間只能一個人分享）');
+    await shot(kyle, 'r3s-lesson-info');
+    await kyle.getByRole('button', { name: '關閉課堂資訊' }).click();
+    await expect(facts).toBeHidden();
   });
 
   // 2026-12-03 (the user: Zoom's tools beside a shared screen): this run offers marks (CLASSROOM_SHARE_MARKS).
@@ -642,6 +677,27 @@ try {
       await expect(phone.locator('[data-tool="whiteboard"]')).toHaveCount(0);
       await noTutorWord(phone);
       await shot(phone, 'r9-tutor-link-phone');
+      // 2026-12-06 (the user: 「先在本機做前兩項」; a teacher's tutors had a grey share item and no reason):
+      // a phone's share item stays off and says why beneath its name, and the lesson's information says
+      // which device and browser the page sees and that it cannot share.
+      await expect(phone.locator('.room2-bar [data-tool="share"]')).toHaveCount(0);
+      await phone.getByRole('button', { name: '更多', exact: true }).click();
+      const phoneShare = phone.locator('#classroom-more [data-share-why="device"]');
+      await expect(phoneShare).toBeDisabled();
+      await expect(phoneShare.locator('.room2-menu-why')).toHaveText('這台裝置不能分享畫面；要展示教材請改用電腦。');
+      await expect(phoneShare.locator('.room2-menu-why')).toBeVisible();
+      const menuBox = await phone.locator('#classroom-more').boundingBox();
+      expect(menuBox.x).toBeGreaterThanOrEqual(0);
+      expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(412);
+      await shot(phone, 'r9-tutor-link-phone-share-why');
+      await phone.getByRole('menuitem', { name: '課堂資訊' }).click();
+      const phoneFacts = phone.locator('[data-device-facts]');
+      await expect(phoneFacts).toHaveAttribute('data-device-facts', 'phone');
+      await expect(phoneFacts.locator('div').first().locator('dd')).toHaveText('手機・Chrome');
+      await expect(phoneFacts.locator('[data-share-here] dd')).toHaveText('不行：這台裝置不能分享畫面；要展示教材請改用電腦。');
+      // The facts sit below the recording card, so on a phone the panel scrolls to them first.
+      await phoneFacts.scrollIntoViewIfNeeded();
+      await shot(phone, 'r9-tutor-link-phone-lesson-info');
       await phone.close();
     }
     await eve.close();

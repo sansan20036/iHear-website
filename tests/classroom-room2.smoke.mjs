@@ -864,8 +864,25 @@ try {
         await expect(page.getByRole('button', { name: '放下手', exact: true })).toHaveAttribute('aria-pressed', 'true');
       }
       await page.getByRole('button', { name: '更多', exact: true }).click();
+      // 2026-12-06 (the user: 「先在本機做前兩項」): the tutor's share item stays off on a phone or tablet
+      // and says why beneath its name (a student here has no share item at all).
+      const shareItem = page.locator('#classroom-more [data-share-why="device"]');
+      if (role === 'tutor') {
+        await expect(shareItem).toBeDisabled();
+        await expect(shareItem.locator('.room2-menu-why')).toHaveText('這台裝置不能分享畫面；要展示教材請改用電腦。');
+      } else {
+        await expect(shareItem).toHaveCount(0);
+      }
       await layout(page, `${role}-${device.sizes.at(-1)[0]}-menu`, { material: true });
       await page.keyboard.press('Escape');
+      // The lesson's information names the device kind and the browser this page sees.
+      await page.getByRole('button', { name: '更多', exact: true }).click();
+      await page.getByRole('menuitem', { name: '課堂資訊' }).click();
+      const facts = page.locator('[data-device-facts]');
+      await expect(facts).toHaveAttribute('data-device-facts', kind);
+      await expect(facts.locator('div').first().locator('dd')).toHaveText(`${kind === 'phone' ? '手機' : '平板'}・Safari`);
+      await expect(facts.locator('[data-share-here]')).toHaveCount(role === 'tutor' ? 1 : 0);
+      if (role === 'tutor') await expect(facts.locator('[data-share-here] dd')).toHaveText('不行：這台裝置不能分享畫面；要展示教材請改用電腦。');
       await page.context().close();
     });
   }
