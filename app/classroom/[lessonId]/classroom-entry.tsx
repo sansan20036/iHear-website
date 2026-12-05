@@ -10,7 +10,7 @@ import {
   ZOOM_WHITEBOARD_ACCOUNT_DISABLE, ZOOM_WHITEBOARD_HOST_PRIVILEGE_REQUIRED, ZOOM_WHITEBOARD_SCREEN_SHARE_CONFLICT, ZOOM_WHITEBOARD_UNSUPPORTED,
   type ClassroomMediaAdapter, type ConnectionState, type DeviceKind, type DeviceProblem, type DeviceState, type MediaEvent, type MediaSystemCheck, type RoomPerson, type SoundProblem, type SoundState, type SyntheticScenario,
 } from "../../../lib/classroom-media";
-import { classroomDeviceOf, deviceLimits, type CapabilityName, type ClassroomDevice } from "../../../lib/classroom-capabilities";
+import { classroomBrowserOf, classroomDeviceOf, deviceLimits, shareBlockOf, type CapabilityName, type ClassroomBrowser, type ClassroomDevice } from "../../../lib/classroom-capabilities";
 import { entryEndedBy, reasonShown, rejoinRoom, requestJoin, type JoinedSession } from "../../../lib/classroom-join-client";
 import { browserClassroomLocale, CLASSROOM_LOCALES, htmlLangOf, intlLocaleOf, LOCALE_NAMES, type ClassroomLocale } from "../../../lib/classroom-locale";
 import { connectionStep, devicesToOffer, galleryLayout, soundOffered, HAND_NOTICE_MS, initialsOf, newHands, orderPeople, personLabel, spotlightOf, stageModeOf, stripPicks } from "../../../lib/classroom-room";
@@ -362,6 +362,9 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   const [rejoinProblem, setRejoinProblem] = useState("");
   const vendorStage = useRef<HTMLDivElement | null>(null);
   const [device, setDevice] = useState<ClassroomDevice>("desktop");
+  // 2026-12-06: the browser as its user agent names it, shown with the device kind in the lesson's
+  // information (one screenshot then tells both); never used to decide anything.
+  const [browser, setBrowser] = useState<ClassroomBrowser>("other");
   const deviceRef = useRef<ClassroomDevice>("desktop");
   deviceRef.current = device;
   const adapter = useRef<ClassroomMediaAdapter | null>(null);
@@ -457,6 +460,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   useEffect(() => {
     setLocale(browserClassroomLocale());
     setDevice(classroomDeviceOf(navigator.userAgent, navigator.maxTouchPoints));
+    setBrowser(classroomBrowserOf(navigator.userAgent));
     // In a block the block's page has taken the key from the address already.
     if (blockMode) return;
     const key = takeJoinKey();
@@ -1356,8 +1360,16 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // offered to someone else (the server's word): either keeps this page from sharing.
   const zoomShareBusy = !isTutor && equalTools && tools.share === false && media.share !== "sending";
   const turnBusy = roomTurn && !channel.share.sharing && (channel.share.busy || (channel.share.offeredTo !== null && !channel.share.offeredToMe));
-  const shareBusy = zoomShareBusy || turnBusy;
   const sharingNow = roomTurn ? channel.share.sharing : media.share === "sending";
+  // 2026-12-06 (the user: 「先在本機做前兩項」, after a teacher's tutors saw a grey share button and could
+  // not tell why): why the share button is off, said in words where it shows: under the button on a
+  // computer, in the menu on a phone or tablet. "none" exactly when the button's earlier rule (not
+  // connected, not a computer, the browser's no, someone else's share or turn) let it work.
+  const browserCanShare = sdkCheck?.screenShare !== false;
+  const shareBlock = shareBlockOf({ device, browserCanShare, connected, turnBusy, zoomSaysNo: zoomShareBusy, receiving: media.share === "receiving" });
+  // What this device and browser allow at all, for the lesson's information (not the moment's turn).
+  const shareHere = shareBlockOf({ device, browserCanShare, connected: true, turnBusy: false, zoomSaysNo: false, receiving: false });
+  const shareWhyShort = shareBlock === "busy" || shareBlock === "locked" || shareBlock === "browser" ? v.shareWhyShort[shareBlock] : null;
   const boardBusy = !isTutor && equalTools && media.whiteboard === "viewing";
   const canExport = (!roomBoard || roomHost) && media.whiteboard === "presenting" && !!adapter.current?.exportWhiteboard;
   // 2026-11-29 (the teacher's choice: the tutor link): a room host starts or stops the room's recording
@@ -1801,9 +1813,21 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                 </section>
               )}
               {lcic && <p className="classroom-room-note" role="note">{v.lcicNote}{session.current?.recordingDisabled ? ` ${v.lcicRecordingOff}` : ""}</p>}
-              {zoom && (isTutor || equalTools) && (
+              {/* 2026-12-06: the device kind and the browser this page sees, and whether it can share at
+                  all, always in view (the limits below stay folded): one screenshot tells them. */}
+              <dl className="classroom-room-facts room2-device-facts" data-device-facts={device} data-browser={browser}>
+                <div><dt>{v.thisDevice}</dt><dd>{v.device[device]}・{v.browsers[browser]}</dd></div>
+                {shareTools && (
+                  <div data-share-here={shareHere}>
+                    <dt>{v.shareShort}</dt>
+                    <dd>{shareHere === "none" ? v.canShare : v.cannotShare(shareHere === "device" ? v.noShareHere : v.shareNoBrowser)}</dd>
+                  </div>
+                )}
+              </dl>
+              {/* How to share materials, where this device can (where it cannot, the line above says why). */}
+              {zoom && (isTutor || equalTools) && shareHere === "none" && (
                 <div className="classroom-room-tools">
-                  <p className="classroom-room-muted">{device === "desktop" && sdkCheck?.screenShare !== false ? v.shareHint : v.noShareHere}</p>
+                  <p className="classroom-room-muted">{v.shareHint}</p>
                 </div>
               )}
               {limits.length > 0 && (
@@ -1846,8 +1870,11 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
           {(shareTools || boardTools || roomBoard || (roomHost && roomRecords) || (features.raiseHand && isStudent)) && (
             <div className="room2-group" role="group" aria-label={text.groups.teach}>
               {shareTools && device === "desktop" && toolButton({
-                tool: "share", icon: "share", label: sharingNow ? v.shareStopShort : v.shareShort, name: sharingNow ? v.shareStop : zoomShareBusy ? v.shareBusy : turnBusy ? v.turnBusy : v.share,
-                pressed: sharingNow, disabled: !connected || device !== "desktop" || sdkCheck?.screenShare === false || shareBusy, ...(roomTurn ? { marks: { "data-room-turn-button": "" } } : {}),
+                // 2026-12-06: a grey button says why in its own words (the short reason under the icon;
+                // the whole sentence as its name and tooltip); being connected again needs no words.
+                tool: "share", icon: "share", label: sharingNow ? v.shareStopShort : shareWhyShort ?? v.shareShort,
+                name: sharingNow ? v.shareStop : shareBlock === "browser" ? v.shareNoBrowser : shareBlock === "locked" ? v.shareLocked : zoomShareBusy ? v.shareBusy : turnBusy ? v.turnBusy : v.share,
+                pressed: sharingNow, disabled: shareBlock !== "none", marks: { ...(roomTurn ? { "data-room-turn-button": "" } : {}), "data-share-why": shareBlock },
                 onClick: () => void (roomTurn ? (channel.share.sharing ? channel.share.stop() : channel.share.start()) : toggleShare()),
               })}
               {roomBoard && toolButton({
@@ -1907,7 +1934,13 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
                   <button type="button" role="menuitem" onClick={(event) => togglePanel("info", moreButton.current ?? event.currentTarget)}><RoomIcon name="info" />{text.info}</button>
                   <button type="button" role="menuitemcheckbox" aria-checked={focus} onClick={toggleFocus}><RoomIcon name="focus" />{focus ? text.focusExit : text.focus}</button>
                   {canFullscreen && <button type="button" role="menuitemcheckbox" aria-checked={fullscreen} onClick={() => void toggleFullscreen()}><RoomIcon name={fullscreen ? "fullscreen-exit" : "fullscreen"} />{fullscreen ? text.fullscreenExit : text.fullscreen}</button>}
-                  {shareTools && device !== "desktop" && <button type="button" role="menuitem" disabled><RoomIcon name="share" />{v.share}</button>}
+                  {/* 2026-12-06: on a phone or tablet the share item stays off and says why beneath its name. */}
+                  {shareTools && device !== "desktop" && (
+                    <button type="button" role="menuitem" disabled data-share-why="device">
+                      <RoomIcon name="share" />
+                      <span className="room2-menu-words">{v.share}<span className="room2-menu-why">{v.noShareHere}</span></span>
+                    </button>
+                  )}
                   {canExport && (
                     <button type="button" role="menuitem" data-tool="export"
                       onClick={() => { setMenuOpen(false); void adapter.current?.exportWhiteboard?.(`iHear-${joined.lesson.code}`).catch(() => setToolProblem("board")); }}>
