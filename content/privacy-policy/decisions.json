@@ -1,0 +1,477 @@
+{
+  "version": 1,
+  "updated": "2026-12-08",
+  "note": "The privacy policy's open decisions. Each pending marker in content/privacy-policy/*.md names one PD id. Only iHear (with legal counsel where marked) can approve a decision; a decision is approved only when iHear's actual decision text is recorded here. A message that says \"OK\" without the decision itself is not an approval. An approved entry must carry decision (iHear's decision text), decidedBy, decidedOn (YYYY-MM-DD) and evidence (where the written decision is kept).",
+  "statuses": [
+    "pending",
+    "approved",
+    "not-applicable"
+  ],
+  "decisions": [
+    {
+      "id": "PD-01",
+      "status": "approved",
+      "tier": "A7",
+      "title": {
+        "zhHant": "生效日期與最後更新日期",
+        "en": "Effective and last-updated dates"
+      },
+      "activity": "policy publication",
+      "counsel": false,
+      "deferrable": "set on the day the approved text is published",
+      "overlaps": [],
+      "decision": "The effective date and the last-updated date are the publication day.",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-02",
+      "status": "approved",
+      "tier": "A1",
+      "title": {
+        "zhHant": "負責個人資料的法律主體，以及和 CAPA-MC 的關係",
+        "en": "Legal entity responsible for personal data, and its relationship to CAPA-MC"
+      },
+      "activity": "all processing",
+      "counsel": "recommended",
+      "deferrable": "no: Google requires the policy to name the developer or organization",
+      "overlaps": [
+        "OD-3"
+      ],
+      "decision": "Section 1 names iHear Program, affiliated with CAPA-MC (a U.S. 501(c)(3) nonprofit organization), as responsible for the personal data in this policy.",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-03",
+      "status": "approved",
+      "tier": "A2",
+      "title": {
+        "zhHant": "隱私聯絡窗口（兼 OAuth 使用者支援與開發人員聯絡信箱）",
+        "en": "Privacy contact (also the OAuth user-support and developer contact)"
+      },
+      "activity": "requests to access or delete data",
+      "counsel": false,
+      "deferrable": "no: deletion requests need a contact",
+      "overlaps": [
+        "PD-15",
+        "PD-20"
+      ],
+      "decision": "The privacy contact is iHear's team inbox, the address already published on the site's contact page (section 1).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-04",
+      "status": "approved",
+      "tier": "A8/C1",
+      "title": {
+        "zhHant": "主機與網路服務商的技術紀錄保存期間是否寫出",
+        "en": "Whether to state hosting providers' log retention"
+      },
+      "activity": "hosting logs (Vercel, Supabase)",
+      "counsel": false,
+      "deferrable": "yes: publish as \"under each provider's policy\"",
+      "overlaps": [
+        "PD-17"
+      ],
+      "decision": "Technical logs of the hosting and network providers are handled under each provider's own policy; the policy states no retention period of its own for them (section 3.1).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-05",
+      "status": "approved",
+      "tier": "A8/C2",
+      "title": {
+        "zhHant": "防濫用雜湊紀錄的保存期限（技術建議：定期清除）",
+        "en": "Retention of abuse-prevention hashes (technical recommendation: scheduled clean-up)"
+      },
+      "activity": "rate limiting (keyed hashes of IP addresses, and of administrators' email addresses for console actions)",
+      "counsel": false,
+      "deferrable": "yes: publish the current fact (not deleted automatically)",
+      "overlaps": [
+        "PD-09"
+      ],
+      "decision": "Abuse-prevention hash records are described as they are today: not deleted automatically (sections 3.1 and 7).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-06",
+      "status": "approved",
+      "tier": "A8/C3",
+      "title": {
+        "zhHant": "課程詢問信件的保存期限與刪除",
+        "en": "Retention and deletion of course inquiry emails"
+      },
+      "activity": "Academy inquiry form (emailed via Resend, not stored by the site)",
+      "counsel": false,
+      "deferrable": "yes, if iHear approves a current-practice description",
+      "overlaps": [],
+      "decision": "Course inquiry e-mails stay in iHear's team inbox, are seen only by staff, are deleted by staff when no longer needed, and are deleted on request (sections 3.2 and 7).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-07",
+      "status": "approved",
+      "tier": "A8/C4",
+      "title": {
+        "zhHant": "小老師簡介的下架與刪除方式",
+        "en": "How tutor bios are unpublished and deleted"
+      },
+      "activity": "Team page profiles",
+      "counsel": false,
+      "deferrable": "yes, if iHear approves a current-practice description",
+      "overlaps": [
+        "PD-10",
+        "PD-19"
+      ],
+      "decision": "Changes to or removal of a tutor bio are requested through the section 1 contact; an admin edits or removes the bio (section 3.3).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-08",
+      "status": "approved",
+      "tier": "A8/C5",
+      "title": {
+        "zhHant": "Google 表單回覆的使用、查看權限與保存",
+        "en": "Use, access and retention of Google Forms responses"
+      },
+      "activity": "volunteer, tutoring request and feedback forms",
+      "counsel": false,
+      "deferrable": "yes, if iHear supplies the facts for a current-practice description",
+      "overlaps": [],
+      "decision": "Google Form responses stay in iHear's Google account, are seen only by staff, are used only for that sign-up, application or feedback, and are deleted when no longer needed and on request (section 3.4).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-09",
+      "status": "approved",
+      "tier": "A3",
+      "title": {
+        "zhHant": "管理員名單與操作紀錄的保存與刪除（源自 Google 登入的 email）",
+        "en": "Retention and deletion of the administrator list and activity log (emails from Google sign-in)"
+      },
+      "activity": "Google sign-in for administrators; console audit log",
+      "counsel": "optional",
+      "deferrable": "only with an approved current-practice description; this is Google user data",
+      "overlaps": [
+        "PD-05",
+        "PD-18"
+      ],
+      "decision": "The admin list and the admin activity log are kept without automatic deletion, also after an admin account is disabled, to trace changes made in the admin console (sections 3.5, 4 and 7).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-10",
+      "status": "approved",
+      "tier": "A8/C6",
+      "title": {
+        "zhHant": "公開照片與故事的同意與下架",
+        "en": "Consent and takedown for public photos and stories"
+      },
+      "activity": "public site content uploaded by administrators",
+      "counsel": "recommended",
+      "deferrable": "yes, if iHear approves a current-practice description",
+      "overlaps": [
+        "PD-07",
+        "PD-19"
+      ],
+      "decision": "Identifiable photos or stories are published only with the person's consent (a parent's or guardian's for a minor) and are removed on request (section 3.6).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-11",
+      "status": "approved",
+      "tier": "A4",
+      "title": {
+        "zhHant": "是否承諾「不出售、不用於廣告」",
+        "en": "Whether to commit to \"not sold, not used for advertising\""
+      },
+      "activity": "sharing of Google user data and site data",
+      "counsel": "optional",
+      "deferrable": "the commitment can be omitted; the factual list of recipients cannot",
+      "overlaps": [
+        "PD-12"
+      ],
+      "decision": "iHear does not sell Google user data and does not use it for advertising (section 4).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-12",
+      "status": "approved",
+      "tier": "A5",
+      "title": {
+        "zhHant": "是否聲明遵守 Google API 服務使用者資料政策（含 Limited Use）",
+        "en": "Whether to state compliance with the Google API Services User Data Policy, including Limited Use"
+      },
+      "activity": "Google user data (sign-in; drive.file once enabled)",
+      "counsel": "optional",
+      "deferrable": "possible for non-sensitive scopes, but recommended now",
+      "overlaps": [
+        "PD-11",
+        "OD-3"
+      ],
+      "decision": "iHear follows the Google API Services User Data Policy, including the Limited Use requirements (section 4).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-13",
+      "status": "approved",
+      "tier": "B1",
+      "title": {
+        "zhHant": "上課錄影的告知做法與正式文字（線上教室已在使用：門口告知＋「錄影中」標示，沒有勾選同意）",
+        "en": "How lesson recording is announced, and the final wording (the classroom is in use: a notice at the door and a \"Recording\" badge, no consent box)"
+      },
+      "activity": "online classroom (in use; notice only, no tick box, decided 2026-11-28)",
+      "counsel": "recommended",
+      "deferrable": "no: lessons are recorded now",
+      "overlaps": [
+        "PD-19",
+        "J3"
+      ],
+      "relatedApprovals": [
+        "The adult pilot consent ihear-adult-pilot-consent-v1 was approved for the first adult test lesson only (2026-11-10); it is not the final form."
+      ],
+      "decision": "Lessons are recorded. The notice is the entry page's recording sentence and the in-room recording sign, with no separate consent box. No sentence about class notices was added, because whether they mention recording was not confirmed (section 5).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-14",
+      "status": "approved",
+      "tier": "B2",
+      "title": {
+        "zhHant": "錄影、同意紀錄與課程紀錄的保存與刪除",
+        "en": "Retention and deletion of recordings, consent records and lesson records"
+      },
+      "activity": "recordings (Zoom cloud: kept by Zoom account settings; iHear Google Drive), classroom records incl. typed names, staff notices (in use; nothing is deleted automatically)",
+      "counsel": "recommended",
+      "deferrable": "no: lessons are recorded now",
+      "overlaps": [
+        "PD-18",
+        "J2",
+        "J4",
+        "J7"
+      ],
+      "decision": "Recordings (the Google Drive and Zoom copies), classroom records and staff notice records are not deleted automatically; iHear decides when to delete them and deletes records about a person or their child on request (sections 5 and 7).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-15",
+      "status": "approved",
+      "tier": "B3",
+      "title": {
+        "zhHant": "撤回同意的聯絡方式，以及撤回前已錄內容的處理",
+        "en": "How to withdraw consent, and what happens to recordings made before withdrawal"
+      },
+      "activity": "recording (in use, notice only)",
+      "counsel": "recommended",
+      "deferrable": "no: lessons are recorded now",
+      "overlaps": [
+        "PD-03",
+        "J4"
+      ],
+      "decision": "A person who does not want to be recorded tells iHear before class; the room's recording can be turned off or another arrangement made; content already recorded is deleted on request (section 5).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-16",
+      "status": "approved",
+      "tier": "A8/C7",
+      "title": {
+        "zhHant": "Resend 的資料所在地",
+        "en": "Where Resend processes data"
+      },
+      "activity": "inquiry email delivery",
+      "counsel": false,
+      "deferrable": "yes: publish as \"as the provider publishes\"",
+      "overlaps": [
+        "PD-17"
+      ],
+      "decision": "Resend's data location is given as Resend publishes it (section 6).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-17",
+      "status": "approved",
+      "tier": "A8/C8",
+      "title": {
+        "zhHant": "跨國傳輸的說明（法律用語）",
+        "en": "Statement on international transfers (legal wording)"
+      },
+      "activity": "providers in the United States and Japan",
+      "counsel": "required",
+      "deferrable": "yes: the factual provider and location table can be published first",
+      "overlaps": [
+        "PD-04",
+        "PD-16"
+      ],
+      "decision": "Section 6 says the listed providers may process or store data outside Taiwan (for example in the United States and Japan) to provide the functions described. Legal counsel reviews this later (OD-2).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-18",
+      "status": "approved",
+      "tier": "A6",
+      "title": {
+        "zhHant": "是否在政策中公開備份保存天數（每日 35 天、每週 90 天）",
+        "en": "Whether to publish the backup retention (daily 35 days, weekly 90 days)"
+      },
+      "activity": "encrypted database backups (include the administrator list)",
+      "counsel": false,
+      "deferrable": "not recommended: retention of Google user data must be disclosed",
+      "overlaps": [
+        "PD-09",
+        "PD-14",
+        "J7"
+      ],
+      "relatedApprovals": [
+        "iHear decided to keep the existing AES-256 backups: daily 35 days, weekly 90 days. Publishing the numbers is the open question."
+      ],
+      "decision": "The backup retention is published: daily backups 35 days, weekly backups 90 days (section 7).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-19",
+      "status": "approved",
+      "tier": "B4",
+      "title": {
+        "zhHant": "未成年人的資料與家長同意方式",
+        "en": "Minors' data and how parents give consent"
+      },
+      "activity": "students (inquiry grade level, public content, online classroom and recording in use)",
+      "counsel": "required",
+      "deferrable": "no: students who may be minors are recorded now",
+      "overlaps": [
+        "PD-07",
+        "PD-10",
+        "PD-13"
+      ],
+      "decision": "Children and students (section 9): the entry page's recording notice and the in-room sign; students give no e-mail or phone number and do not sign in; parents or guardians may ask through the section 1 contact for no recording or for deletion. Legal counsel reviews this later (OD-2).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-20",
+      "status": "approved",
+      "tier": "C10",
+      "title": {
+        "zhHant": "依適用法律的使用者權利與行使方式",
+        "en": "Users' rights under applicable law and how to exercise them"
+      },
+      "activity": "all processing",
+      "counsel": "required",
+      "deferrable": "yes, with the PD-03 contact as the interim way to ask",
+      "overlaps": [
+        "PD-03"
+      ],
+      "decision": "Rights (section 10): access, a copy, correction, stopping use and deletion through the section 1 contact, handled after the person's identity is confirmed, with a reply. Legal counsel reviews this later (OD-2).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    },
+    {
+      "id": "PD-21",
+      "status": "approved",
+      "tier": "C9",
+      "title": {
+        "zhHant": "重大變更是否另外通知",
+        "en": "Whether significant changes are announced separately"
+      },
+      "activity": "policy changes",
+      "counsel": "optional",
+      "deferrable": "yes: the page shows its effective date",
+      "overlaps": [],
+      "decision": "Changes are shown by a new effective date on this page; there is no separate notification (section 11).",
+      "decidedBy": "iHear Program representative",
+      "decidedOn": "2026-12-08",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed."
+    }
+  ],
+  "oauthDecisions": [
+    {
+      "id": "OD-1",
+      "status": "approved",
+      "tier": "A9",
+      "owner": "technical owner",
+      "title": {
+        "zhHant": "drive.file 是否保留在專案的權限宣告中",
+        "en": "Whether drive.file stays declared in the project's scopes"
+      },
+      "recommendation": "keep it declared and described as not yet enabled; it is non-sensitive and the iHear Drive grant must come after publishing",
+      "decision": "drive.file stays declared: it is in use for the classroom recordings, and Google lists it under the non-sensitive scopes.",
+      "decidedBy": "technical maintainer",
+      "evidence": "Google Auth Platform pages seen on 2026-12-08: Data Access lists drive.file under the non-sensitive scopes; the app was published with it on 2026-12-08.",
+      "decidedOn": "2026-12-08"
+    },
+    {
+      "id": "OD-2",
+      "status": "approved",
+      "tier": "A10",
+      "owner": "iHear",
+      "title": {
+        "zhHant": "是否等法律顧問審閱後才發布政策",
+        "en": "Whether to publish only after legal review"
+      },
+      "recommendation": "iHear and counsel decide",
+      "decision": "Publish now with the approved current-practice wording; legal counsel reviews sections 6, 9 and 10 later, and the policy is updated if counsel asks for changes.",
+      "decidedBy": "iHear Program representative",
+      "evidence": "iHear's written reply 「全文同意」 (the full text approved, all three languages) to the review copies v0.3 of 2026-12-08 (SHA-256 zh-Hant dc9dffb46ae63f3fc983322b7dece3b8d6b20105881e9ceec832d5750db43578, en 88515b9a95b57dd75ecb36e0d7909eab4a0f44e05ab2f649a5835b0ec878855d, zh-Hans a76a59fbb2b5a9753e6b952a1a3b0007aaf7f2f232573405c96be799f828adb0), relayed by the site's technical maintainer on 2026-12-08 and kept in the maintainer's records. Each decision is the wording of those copies, published with the review marks removed.",
+      "decidedOn": "2026-12-08"
+    },
+    {
+      "id": "OD-3",
+      "status": "pending",
+      "tier": "A11",
+      "owner": "iHear",
+      "title": {
+        "zhHant": "同意畫面是否顯示 app 名稱與標誌（需要品牌驗證）",
+        "en": "Whether the consent screen shows the app name and logo (requires brand verification)"
+      },
+      "recommendation": "without brand verification Google shows only the domain; verification is automated in minutes or manual in 2-3 business days"
+    }
+  ],
+  "pilotDecisionList": {
+    "J1": "Zoom real-recording test fees",
+    "J2": "Zoom original recording retention and auto-delete",
+    "J3": "Adult one-to-one recording consent text",
+    "J4": "Retention, deletion, contact and withdrawal handling",
+    "J5": "iHear Drive account, folder owner and sharing list",
+    "J6": "Replacing the current Drive OAuth grant",
+    "J7": "Test-lesson data in daily backups",
+    "J8": "Testers and schedule"
+  }
+}

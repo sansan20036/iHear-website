@@ -1,5 +1,15 @@
 {
-  "status": "draft",
-  "effectiveDate": null,
-  "approvalRecord": null
+  "status": "approved",
+  "effectiveDate": "2026-12-08",
+  "approvalRecord": {
+    "approvedBy": "iHear Program representative",
+    "approvedOn": "2026-12-08",
+    "reference": "iHear's written full-text approval (「全文同意」, all three languages) of the review copies v0.3, relayed by the site's technical maintainer on 2026-12-08; kept in the maintainer's records.",
+    "sources": {
+      "en": "73e09989774d561af82ba448e672a06ed8d360322f1443805f83c56745fb5f7a",
+      "zh-Hant": "ed2d1bc9044d5941556e0ee763ed309972558e135ec10cbc89878ca2d6fcbc31",
+      "zh-Hans": "c11dc2ebbf7c90adeaa5f8dde89945a33c06a571a6643dba501ff4b14f5fe58b"
+    },
+    "decisions": "22013c9d013bdb43267640e53dcf049d216259bf0857a85a2844ace90cfeb6cf"
+  }
 }
