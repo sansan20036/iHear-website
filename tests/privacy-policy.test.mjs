@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -10,15 +10,47 @@ import path from 'node:path';
 // texts may ever be committed. A draft is shown only in an explicit local preview (fail closed).
 // Everything here runs on the test fixture (tests/fixtures/privacy-policy), which holds no policy
 // content; the checks of the real drafts run only where the private drafts are at hand.
+// The repository's own state (data/privacy-policy.json) is a draft until iHear approves the policy,
+// then approved, with the approved texts in content/privacy-policy: the tests check whichever it is,
+// and check the draft rules on a draft state pinned in the test (2026-12-08), so they stay tested
+// after the approval.
 const {
-  FIXTURE_DIR, HOSTING_MARKERS, POLICY_LANGUAGES, applyPolicyRegions, applyPrivacyLink, commitCandidateProblems,
-  policyFingerprint, policyProblems, privacyPolicyShown, readPolicyInputs, renderPolicyMarkdown, renderPolicyRegions,
-  resolvePolicySources, sitemapWithPrivacy, templateProblems,
+  FIXTURE_DIR, HOSTING_MARKERS, POLICY_LANGUAGES, REPOSITORY_SOURCES, applyPolicyRegions, applyPrivacyLink,
+  approvedRepositoryFiles, commitCandidateProblems, missingTextProblems, policyFingerprint, policyProblems,
+  privacyPolicyShown, readPolicyInputs, renderPolicyMarkdown, renderPolicyRegions, resolvePolicySources, reviewMarks,
+  sitemapWithPrivacy, templateProblems,
 } = await import('../scripts/privacy-policy.mjs');
 const root = path.resolve('.');
 const template = await readFile('privacy.html', 'utf8');
-const fixture = await readPolicyInputs(root, { IHEAR_PRIVACY_SOURCES: FIXTURE_DIR });
+const repository = await readPolicyInputs(root, {});
+const APPROVED = repository.state.status === 'approved';
+const DRAFT_STATE = { status: 'draft', effectiveDate: null, approvalRecord: null };
+const fixture = { ...(await readPolicyInputs(root, { IHEAR_PRIVACY_SOURCES: FIXTURE_DIR })), state: DRAFT_STATE };
 const rendered = applyPolicyRegions(template, renderPolicyRegions(fixture));
+// A synthetic, fully decided policy (TEST ONLY: nothing here is iHear's decision), as if its
+// approved texts were committed in content/privacy-policy.
+function decidedPolicy() {
+  const sources = Object.fromEntries(POLICY_LANGUAGES.map(language => [language.lang, fixture.sources[language.lang].replace(language.pending, 'DECIDED')]));
+  const evidence = { decision: 'TEST ONLY', decidedBy: 'TEST ONLY', decidedOn: '2026-11-30', evidence: 'TEST ONLY' };
+  const decisions = { ...fixture.decisions, decisions: fixture.decisions.decisions.map(item => ({ ...item, status: 'approved', ...evidence })), oauthDecisions: [] };
+  const decisionsText = JSON.stringify(decisions);
+  const state = { status: 'approved', effectiveDate: '2026-12-01', approvalRecord: { approvedBy: 'TEST ONLY', approvedOn: '2026-11-30', reference: 'TEST ONLY', ...policyFingerprint({ sources, decisionsText }) } };
+  const html = applyPolicyRegions(template, renderPolicyRegions({ sources, state }));
+  return { html, inputs: { sources, decisions, decisionsText, state, origin: 'repository' } };
+}
+// The same policy with some texts or decisions changed and approved again (TEST ONLY), so that a
+// test sees only the problem it is about.
+function reapproved(inputs, { sources = inputs.sources, decisions = inputs.decisions }) {
+  const decisionsText = decisions === inputs.decisions ? inputs.decisionsText : JSON.stringify(decisions);
+  const state = { ...inputs.state, approvalRecord: { ...inputs.state.approvalRecord, ...policyFingerprint({ sources, decisionsText }) } };
+  const next = { ...inputs, sources, decisions, decisionsText, state };
+  return { html: applyPolicyRegions(template, renderPolicyRegions(next)), inputs: next };
+}
+// The approved texts as commit candidates in content/privacy-policy.
+const committed = inputs => [
+  ...POLICY_LANGUAGES.map(language => ({ path: `${REPOSITORY_SOURCES}/${language.file}`, text: inputs.sources[language.lang] })),
+  { path: `${REPOSITORY_SOURCES}/decisions.json`, text: inputs.decisionsText },
+];
 const articlesOf = html => Object.fromEntries([...html.matchAll(/<article class="policy-body" lang="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)].map(match => [match[1], match[2]]));
 const TEMPLATES = ['index.html', 'about.html', 'programs.html', 'impact.html', 'team.html', 'submit-bio.html', 'stories.html', 'get-involved.html', 'academy.html', 'donate.html', 'resources.html', 'faq.html', 'contact.html', 'events.html', 'privacy.html'];
 const PRIVATE_DIR = process.env.IHEAR_PRIVACY_SOURCES && !path.resolve(process.env.IHEAR_PRIVACY_SOURCES).startsWith(root)
@@ -27,12 +59,19 @@ const PRIVATE_DIR = process.env.IHEAR_PRIVACY_SOURCES && !path.resolve(process.e
 const havePrivateDrafts = Boolean(PRIVATE_DIR && existsSync(path.join(PRIVATE_DIR, 'decisions.json')));
 
 describe('F-06: no policy content in the repository', () => {
-  test('privacy.html is a clean template and the repository holds no policy texts', () => {
+  test('privacy.html is a clean template; the repository holds policy texts only once they are approved', () => {
     expect(templateProblems(template)).toEqual([]);
     expect(template).not.toMatch(/policy-draft-notice|data-decision|<article class="policy-body"/);
-    expect(existsSync('content/privacy-policy')).toBe(false);
-    expect(fixture.state.status).toBe('draft');
-    expect(fixture.state.approvalRecord).toBeNull();
+    expect(['draft', 'approved']).toContain(repository.state.status);
+    if (APPROVED) {
+      // iHear's approved texts, committed in content/privacy-policy, build into a consistent page.
+      expect(repository.origin).toBe('repository');
+      expect(policyProblems(applyPolicyRegions(template, renderPolicyRegions(repository)), repository)).toEqual([]);
+    } else {
+      expect(existsSync(REPOSITORY_SOURCES)).toBe(false);
+      expect(repository.sources).toBeNull();
+      expect(repository.state).toEqual(DRAFT_STATE);
+    }
   });
 
   test('a template that carries rendered content is refused', () => {
@@ -40,7 +79,8 @@ describe('F-06: no policy content in the repository', () => {
   });
 
   test('texts are read only from outside the repository, the fixture, or (approved only) content/privacy-policy', () => {
-    expect(resolvePolicySources(root, {})).toBeNull();
+    if (APPROVED) expect(resolvePolicySources(root, {})).toMatchObject({ origin: 'repository' });
+    else expect(resolvePolicySources(root, {})).toBeNull();
     expect(resolvePolicySources(root, { IHEAR_PRIVACY_SOURCES: FIXTURE_DIR })).toMatchObject({ origin: 'fixture' });
     expect(resolvePolicySources(root, { IHEAR_PRIVACY_SOURCES: path.join(os.tmpdir(), 'drafts') })).toMatchObject({ origin: 'private' });
     for (const inside of ['tests', 'content/privacy-policy', 'data', '.']) {
@@ -78,8 +118,58 @@ describe('F-06: no policy content in the repository', () => {
     }
     const privateTexts = havePrivateDrafts ? await Promise.all(['en.md', 'zh-Hant.md', 'zh-Hans.md', 'decisions.json'].map(name => readFile(path.join(PRIVATE_DIR, name), 'utf8'))) : [];
     expect(files.length).toBeGreaterThan(100);
-    expect(commitCandidateProblems(files, { state: fixture.state, privateTexts })).toEqual([]);
+    expect(commitCandidateProblems(files, { state: repository.state, privateTexts })).toEqual([]);
+    // Once approved, the committed texts are exactly the ones the record approved.
+    expect(approvedRepositoryFiles(files, repository.state).size).toBe(APPROVED ? 4 : 0);
   }, 60000);
+});
+
+describe('the commit guard once the policy is approved (TEST ONLY approval)', () => {
+  // The approved texts are made from the private drafts, so they share lines with them.
+  const sharedDrafts = inputs => [...POLICY_LANGUAGES.map(language => inputs.sources[language.lang]), inputs.decisionsText];
+  const paths = files => files.map(file => file.path);
+
+  test('the approved texts may repeat lines of the private drafts once the record matches them', () => {
+    const { inputs } = decidedPolicy();
+    const files = committed(inputs);
+    expect([...approvedRepositoryFiles(files, inputs.state)]).toEqual(paths(files));
+    expect(commitCandidateProblems(files, { state: inputs.state, privateTexts: sharedDrafts(inputs) })).toEqual([]);
+    // Windows paths name the same files.
+    expect(approvedRepositoryFiles(files.map(file => ({ ...file, path: file.path.replace(/\//g, '\\') })), inputs.state).size).toBe(4);
+  });
+
+  test('nothing else gets that allowance: other files, other files in content/privacy-policy, decision markers', () => {
+    const { inputs } = decidedPolicy();
+    const copied = inputs.sources.en.split('\n').find(line => line.length >= 30);
+    const files = [...committed(inputs), { path: `${REPOSITORY_SOURCES}/notes.md`, text: copied }, { path: 'README.md', text: copied }];
+    expect(commitCandidateProblems(files, { state: inputs.state, privateTexts: sharedDrafts(inputs) })).toEqual([
+      `${REPOSITORY_SOURCES}/notes.md: carries text from the private drafts`,
+      'README.md: carries text from the private drafts',
+    ]);
+    // An approved text that still holds a draft's decision marker is caught all the same.
+    const { inputs: marked } = reapproved(inputs, { sources: { ...inputs.sources, en: `${inputs.sources.en}\n[PENDING ${'PD'}-01: left in]\n` } });
+    expect(approvedRepositoryFiles(committed(marked), marked.state).size).toBe(4);
+    expect(commitCandidateProblems(committed(marked), { state: marked.state, privateTexts: sharedDrafts(marked) })).toEqual([`${REPOSITORY_SOURCES}/en.md: carries a draft decision marker`]);
+  });
+
+  test('texts that differ from the record, an incomplete record, a missing file or a draft status get no allowance', () => {
+    const { inputs } = decidedPolicy();
+    const files = committed(inputs);
+    const privateTexts = sharedDrafts(inputs);
+    const everyFile = message => paths(files).map(file => `${file}: ${message}`);
+    const edited = files.map(file => (file.path.endsWith('/zh-Hans.md') ? { ...file, text: `${file.text}\nTEST ONLY: a sentence added after the approval.\n` } : file));
+    expect(approvedRepositoryFiles(edited, inputs.state).size).toBe(0);
+    expect(commitCandidateProblems(edited, { state: inputs.state, privateTexts })).toEqual(everyFile('carries text from the private drafts'));
+    const unnamed = { ...inputs.state, approvalRecord: { ...inputs.state.approvalRecord, approvedBy: '' } };
+    expect(approvedRepositoryFiles(files, unnamed).size).toBe(0);
+    expect(commitCandidateProblems(files, { state: unnamed, privateTexts })).toEqual(everyFile('carries text from the private drafts'));
+    expect(approvedRepositoryFiles(files.filter(file => !file.path.endsWith('decisions.json')), inputs.state).size).toBe(0);
+    const draft = { ...inputs.state, status: 'draft' };
+    expect(approvedRepositoryFiles(files, draft).size).toBe(0);
+    expect(commitCandidateProblems(files, { state: draft, privateTexts })).toEqual(paths(files).flatMap(file => [
+      `${file}: draft texts must stay outside the repository`, `${file}: carries text from the private drafts`,
+    ]));
+  });
 });
 
 describe('rendering and consistency (fixture)', () => {
@@ -111,18 +201,6 @@ describe('rendering and consistency (fixture)', () => {
 });
 
 describe('approval integrity', () => {
-  // A synthetic, fully decided policy (TEST ONLY: nothing here is iHear's decision), as if its
-  // approved texts were committed in content/privacy-policy.
-  function decidedPolicy() {
-    const sources = Object.fromEntries(POLICY_LANGUAGES.map(language => [language.lang, fixture.sources[language.lang].replace(language.pending, 'DECIDED')]));
-    const evidence = { decision: 'TEST ONLY', decidedBy: 'TEST ONLY', decidedOn: '2026-11-30', evidence: 'TEST ONLY' };
-    const decisions = { ...fixture.decisions, decisions: fixture.decisions.decisions.map(item => ({ ...item, status: 'approved', ...evidence })), oauthDecisions: [] };
-    const decisionsText = JSON.stringify(decisions);
-    const state = { status: 'approved', effectiveDate: '2026-12-01', approvalRecord: { approvedBy: 'TEST ONLY', approvedOn: '2026-11-30', reference: 'TEST ONLY', ...policyFingerprint({ sources, decisionsText }) } };
-    const html = applyPolicyRegions(template, renderPolicyRegions({ sources, state }));
-    return { html, inputs: { sources, decisions, decisionsText, state, origin: 'repository' } };
-  }
-
   test('an approved policy is refused while anything is open; a fully decided, fully recorded one passes', () => {
     expect(policyProblems(rendered, { ...fixture, state: { ...fixture.state, status: 'approved' } })).toEqual(expect.arrayContaining([
       'An approved policy must be indexable', 'An approved policy may contain no open decision', 'An approved policy needs an effective date',
@@ -161,9 +239,132 @@ describe('approval integrity', () => {
     expect(policyProblems(html, rebound)).toContain('PD-03 is marked approved without the decision, who decided, the date and where it is recorded');
     expect(policyProblems(rendered, { ...fixture, state: { ...fixture.state, approvalRecord: { approvedBy: 'someone' } } })).toContain('A draft cannot carry an approval record');
   });
+
+  test('an approved status with no texts to build is an error, not a page left out', () => {
+    expect(missingTextProblems({ state: { status: 'approved' }, sources: null })).toEqual(['An approved policy is built from the texts committed in content/privacy-policy, and there are none']);
+    expect(missingTextProblems({ state: DRAFT_STATE, sources: null })).toEqual([]);
+    expect(missingTextProblems(decidedPolicy().inputs)).toEqual([]);
+  });
 });
 
+describe('an approved policy names people and places in words only (TEST ONLY approval)', () => {
+  const message = (owner, field) => `${owner} ${field} must not contain an email address or a link ("@", "http")`;
+
+  test.each([
+    ['approvedBy', 'TEST ONLY <reviewer@example.org>'],
+    ['approvedBy', 'TEST ONLY, see http://example.org'],
+    ['reference', 'https://drive.google.com/TEST-ONLY'],
+    ['reference', 'TEST ONLY mail from reviewer@example.org'],
+    ['reference', 'HTTPS://EXAMPLE.ORG/TEST-ONLY'],
+  ])("the approval record's %s may not hold an email address or a link: %s", (field, value) => {
+    const { html, inputs } = decidedPolicy();
+    const changed = { ...inputs, state: { ...inputs.state, approvalRecord: { ...inputs.state.approvalRecord, [field]: value } } };
+    expect(policyProblems(html, changed)).toEqual([message("The approval record's", field)]);
+  });
+
+  test.each([
+    ['PD-02', 'decidedBy', 'TEST ONLY <reviewer@example.org>'],
+    ['PD-02', 'evidence', 'TEST ONLY: https://example.org/minutes'],
+    ['PD-03', 'evidence', 'TEST ONLY: http://example.org'],
+  ])("decision %s: its %s may not hold an email address or a link: %s", (id, field, value) => {
+    const { inputs } = decidedPolicy();
+    const decisions = { ...inputs.decisions, decisions: inputs.decisions.decisions.map(item => (item.id === id ? { ...item, [field]: value } : item)) };
+    const { html, inputs: changed } = reapproved(inputs, { decisions });
+    expect(policyProblems(html, changed)).toEqual([message(`${id}:`, field)]);
+  });
+
+  test('the rule covers the OAuth decisions and decisions that were found not to apply', () => {
+    const { inputs } = decidedPolicy();
+    const decisions = {
+      ...inputs.decisions,
+      decisions: inputs.decisions.decisions.map(item => (item.id === 'PD-01' ? { ...item, status: 'not-applicable', decidedBy: 'reviewer@example.org' } : item)),
+      oauthDecisions: [{ id: 'OD-1', status: 'approved', decision: 'TEST ONLY', decidedBy: 'TEST ONLY', decidedOn: '2026-11-30', evidence: 'https://example.org/TEST-ONLY' }],
+    };
+    const { html, inputs: changed } = reapproved(inputs, { decisions });
+    expect(policyProblems(html, changed)).toEqual([message('PD-01:', 'decidedBy'), message('OD-1:', 'evidence')]);
+  });
+
+  test('plain words pass: roles, names, dates and where a written approval is kept', () => {
+    const { inputs } = decidedPolicy();
+    const decisions = { ...inputs.decisions, decisions: inputs.decisions.decisions.map(item => ({ ...item, decidedBy: 'TEST ONLY: the programme director', evidence: 'TEST ONLY: the written reply of 2026-12-10, kept by the iHear team' })) };
+    const { html, inputs: changed } = reapproved(inputs, { decisions });
+    const state = { ...changed.state, approvalRecord: { ...changed.state.approvalRecord, approvedBy: 'TEST ONLY: the programme director', reference: "TEST ONLY: iHear's written approval of 2026-12-10, kept by the iHear team" } };
+    expect(policyProblems(html, { ...changed, state })).toEqual([]);
+  });
+});
+
+describe('an approved text carries no review-copy marks (TEST ONLY approval)', () => {
+  const MARKS = {
+    suggested: '〔建議〕 / 〔建议〕 / [Suggested]',
+    forIHear: '【請 iHear …】 / 【请 iHear …】 / [For iHear …]',
+    publicationDay: '〔發布當天填入〕 / 〔发布当天填入〕 / [filled in on the publication day]',
+    note: 'a review note (審閱說明 / 审阅说明 / Review note)',
+    title: 'a title naming the review copy (審閱稿 / 审阅稿 / review copy)',
+  };
+  // Each mark added to one approved text (as a sentence, a note, or the title), approved again so
+  // that it is the only problem.
+  const sentence = text => [`a sentence with ${text}`, source => `${source}\n${text} TEST ONLY sentence.\n`];
+  const note = text => [`a note starting ${text}`, source => `${source}\n> **${text}：** TEST ONLY note.\n`];
+  const title = text => [`the title ${text}`, source => source.replace(/^# .*$/m, `# ${text}`)];
+  test.each([
+    ['zh-Hant', ...sentence('〔建議〕'), MARKS.suggested],
+    ['zh-Hans', ...sentence('〔建议〕'), MARKS.suggested],
+    ['en', ...sentence('[Suggested]'), MARKS.suggested],
+    ['zh-Hant', ...sentence('【請 iHear 填寫：機構名稱】'), MARKS.forIHear],
+    ['zh-Hans', ...sentence('【请 iHear 确认】'), MARKS.forIHear],
+    ['en', ...sentence('[For iHear to fill in: the name]'), MARKS.forIHear],
+    ['zh-Hant', ...sentence('生效日期：〔發布當天填入〕'), MARKS.publicationDay],
+    ['zh-Hans', ...sentence('生效日期：〔发布当天填入〕'), MARKS.publicationDay],
+    ['en', ...sentence('Effective date: [filled in on the publication day]'), MARKS.publicationDay],
+    ['zh-Hant', ...note('審閱說明（發布前刪除）'), MARKS.note],
+    ['zh-Hans', ...note('审阅说明'), MARKS.note],
+    ['en', ...note('Review note (delete before publication)'), MARKS.note],
+    ['zh-Hant', ...title('iHear 隱私權政策（草案 v0.3，審閱稿，繁體中文）'), MARKS.title],
+    ['zh-Hans', ...title('iHear 隐私政策（审阅稿）'), MARKS.title],
+    ['en', ...title('iHear Privacy Policy (draft v0.3, review copy, English)'), MARKS.title],
+  ])('%s: %s is refused', (lang, _case, add, mark) => {
+    const { inputs } = decidedPolicy();
+    const { html, inputs: marked } = reapproved(inputs, { sources: { ...inputs.sources, [lang]: add(inputs.sources[lang]) } });
+    expect(reviewMarks(marked.sources[lang])).toEqual([mark]);
+    expect(policyProblems(html, marked)).toEqual([`${lang}: an approved text must not carry review marks: ${mark}`]);
+  });
+
+  test('a clean approved text passes, including ordinary words close to the marks', () => {
+    const { inputs } = decidedPolicy();
+    const ordinary = {
+      'zh-Hant': '我們建議家長先閱讀本政策。審閱與更新由 iHear 負責。\n\n> **說明：** 一般的說明區塊。',
+      'zh-Hans': '我们建议家长先阅读本政策。审阅与更新由 iHear 负责。\n\n> **说明：** 一般的说明区块。',
+      en: 'Suggested reading: this policy. We review it every year; a review copy is never published.\n\n> **Note:** an ordinary note.',
+    };
+    const sources = Object.fromEntries(POLICY_LANGUAGES.map(language => [language.lang, `${inputs.sources[language.lang]}\n${ordinary[language.lang]}\n`]));
+    const { html, inputs: clean } = reapproved(inputs, { sources });
+    for (const language of POLICY_LANGUAGES) expect(reviewMarks(clean.sources[language.lang]), language.lang).toEqual([]);
+    expect(policyProblems(html, clean)).toEqual([]);
+  });
+
+  test('a draft may carry them: they belong to the copies under review', () => {
+    const marked = { ...fixture, sources: { ...fixture.sources, 'zh-Hant': `${fixture.sources['zh-Hant']}\n〔建議〕 TEST ONLY sentence.\n` } };
+    expect(policyProblems(applyPolicyRegions(template, renderPolicyRegions(marked)), marked)).toEqual([]);
+  });
+});
+
+// lib/privacy-policy.ts reads data/privacy-policy.json when it is loaded (on the server, at build
+// time). Load it, and the page server, with the status pinned, so that the draft rules stay tested
+// once the repository is approved and the approved rule is tested before.
+async function serverWithStatus(status) {
+  vi.resetModules();
+  vi.doMock('../data/privacy-policy.json', () => ({ default: { ...DRAFT_STATE, status } }));
+  try {
+    return { lib: await import('../lib/privacy-policy'), page: await import('../lib/public-page') };
+  } finally {
+    vi.doUnmock('../data/privacy-policy.json');
+    vi.resetModules();
+  }
+}
+
 describe('fail closed: a draft appears only in an explicit local preview', () => {
+  let pinned;
+  beforeAll(async () => { pinned = { draft: await serverWithStatus('draft'), approved: await serverWithStatus('approved') }; }, 120000);
   afterEach(() => { vi.unstubAllEnvs(); });
   const draft = { status: 'draft' };
   const environments = [
@@ -177,25 +378,28 @@ describe('fail closed: a draft appears only in an explicit local preview', () =>
     ...['NETLIFY', 'CONTEXT', 'AWS_LAMBDA_FUNCTION_NAME', 'AWS_EXECUTION_ENV', 'K_SERVICE', 'FUNCTION_TARGET', 'RENDER', 'FLY_APP_NAME', 'RAILWAY_ENVIRONMENT', 'DYNO', 'WEBSITE_SITE_NAME', 'CF_PAGES', 'VERCEL_URL']
       .map(name => [{ IHEAR_PRIVACY_PREVIEW: '1', [name]: 'x' }, false, `preview flag on a host (${name})`]),
   ];
-  test.each(environments)('%o → shown %s (%s)', async (env, expected) => {
-    const { privacyPolicyAvailable } = await import('../lib/privacy-policy');
+  test.each(environments)('%o → shown %s (%s)', (env, expected) => {
     expect(privacyPolicyShown(draft, env)).toBe(expected);
-    expect(privacyPolicyAvailable(env)).toBe(expected);
+    expect(pinned.draft.lib.privacyPolicyAvailable(env)).toBe(expected);
+    // Once approved: shown everywhere, by the build and by the server.
     expect(privacyPolicyShown({ status: 'approved' }, env)).toBe(true);
+    expect(pinned.approved.lib.privacyPolicyAvailable(env)).toBe(true);
   });
 
-  test('the build and the server list the same hosting markers', async () => {
+  test('the build and the server list the same hosting markers; the server follows data/privacy-policy.json', async () => {
     const lib = await import('../lib/privacy-policy');
     expect(lib.HOSTING_MARKERS).toEqual(HOSTING_MARKERS);
-    expect(lib.PRIVACY_POLICY_APPROVED).toBe(false);
-  });
+    expect(lib.PRIVACY_POLICY_APPROVED).toBe(APPROVED);
+    expect(pinned.draft.lib.PRIVACY_POLICY_APPROVED).toBe(false);
+    expect(pinned.approved.lib.PRIVACY_POLICY_APPROVED).toBe(true);
+  }, 60000);
 
-  test.each([[{}], [{ VERCEL_ENV: 'production' }], [{ IHEAR_PRIVACY_PREVIEW: '1', VERCEL: '1' }]])('the server answers 404 for the draft with %o, before reading any file', async env => {
+  test.each([[{}], [{ VERCEL_ENV: 'production' }], [{ IHEAR_PRIVACY_PREVIEW: '1', VERCEL: '1' }]])('the server answers 404 for a draft with %o, before reading any file', async env => {
     for (const name of ['IHEAR_PRIVACY_PREVIEW', 'VERCEL', 'VERCEL_ENV']) vi.stubEnv(name, env[name] ?? '');
-    const { servePublicPage, PUBLIC_PAGES } = await import('../lib/public-page');
+    const { servePublicPage, PUBLIC_PAGES } = pinned.draft.page;
     expect(PUBLIC_PAGES).toContain('/privacy');
     expect((await servePublicPage(new Request('https://www.ihearus.org/privacy'), '/privacy')).status).toBe(404);
-  }, 60000);
+  });
 
   test('the footer link and the sitemap entry are removed cleanly (CRLF templates)', async () => {
     const index = await readFile('index.html', 'utf8');
@@ -272,7 +476,8 @@ describe('accessibility of the rendered page (fixture)', () => {
 // phrases) is recorded with them, in expectations.json beside the drafts, so this file carries no
 // policy content (F-06, option B).
 describe.skipIf(!havePrivateDrafts)('the private drafts (local only)', async () => {
-  const drafts = havePrivateDrafts ? await readPolicyInputs(root, { IHEAR_PRIVACY_SOURCES: PRIVATE_DIR }) : null;
+  // They are drafts whatever the repository's state (once approved, they are only the history).
+  const drafts = havePrivateDrafts ? { ...(await readPolicyInputs(root, { IHEAR_PRIVACY_SOURCES: PRIVATE_DIR })), state: DRAFT_STATE } : null;
   const html = drafts ? applyPolicyRegions(template, renderPolicyRegions(drafts)) : '';
   const articles = articlesOf(html);
   const expectationsFile = havePrivateDrafts ? path.join(PRIVATE_DIR, 'expectations.json') : '';

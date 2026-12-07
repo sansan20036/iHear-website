@@ -14,6 +14,12 @@
 // An approved policy may contain no open decision, and its approval record must name who approved
 // it, when, where the written approval is kept, and the SHA-256 of the exact three texts and the
 // decision registry it approved: any later change to them blocks the build until it is approved again.
+// The record and the decisions name people and places in words only: no email address and no link
+// ("@", "http") enters the public repository. An approved text carries none of the review copy's
+// marks (〔建議〕, 【請 iHear …】, 〔發布當天填入〕, the 審閱說明 note, 審閱稿 in the title, and the
+// zh-Hans and English equivalents). An approved status with no texts in content/privacy-policy fails
+// the build. Once the record matches the committed texts, --guard lets those texts repeat lines of
+// the private drafts they came from; every other file is still compared.
 //
 //   node scripts/privacy-policy.mjs --check        the template is clean; the configured texts render consistently
 //   node scripts/privacy-policy.mjs --fingerprint  the SHA-256 values an approval record must carry (writes nothing)
@@ -181,6 +187,10 @@ export function policyFingerprint({ sources, decisionsText }) {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const filled = value => typeof value === "string" && value.trim().length > 0;
+// The approval record and the decision registry are committed to a public repository: they name
+// people and places in words, never by an email address or a link.
+const CONTACT_OR_LINK = /@|http/i;
+const contactOrLinkProblem = (owner, field) => `${owner} ${field} must not contain an email address or a link ("@", "http")`;
 
 /** Problems with the approval record of an approved policy (none for a consistent one). */
 function approvalProblems(state, inputs) {
@@ -190,6 +200,9 @@ function approvalProblems(state, inputs) {
   if (!filled(record.approvedBy)) problems.push("The approval record must name who approved the policy");
   if (!DATE.test(record.approvedOn || "")) problems.push("The approval record needs the approval date (YYYY-MM-DD)");
   if (!filled(record.reference)) problems.push("The approval record must say where the written approval is kept");
+  for (const field of ["approvedBy", "reference"]) {
+    if (typeof record[field] === "string" && CONTACT_OR_LINK.test(record[field])) problems.push(contactOrLinkProblem("The approval record's", field));
+  }
   if (DATE.test(record.approvedOn || "") && DATE.test(state.effectiveDate || "") && record.approvedOn > state.effectiveDate) problems.push("The policy cannot take effect before it was approved");
   if (inputs.sources && inputs.decisionsText !== undefined) {
     const now = policyFingerprint(inputs);
@@ -199,6 +212,23 @@ function approvalProblems(state, inputs) {
     if (record.decisions !== now.decisions) problems.push("The decision registry is not the one approved: it must be approved again");
   } else problems.push("The approval cannot be checked without the policy texts and the decision registry");
   return problems;
+}
+
+// What only a review copy carries (planning/…-review.md, the copies iHear reads before approving):
+// the suggestions written for iHear, the blanks iHear fills in, the date filled in on publication
+// day, the review note, and a title that calls the text a review copy. None may remain in a text
+// that is approved and published.
+const REVIEW_MARKS = [
+  { mark: "〔建議〕 / 〔建议〕 / [Suggested]", pattern: /〔建[議议]〕|\[Suggested\]/i },
+  { mark: "【請 iHear …】 / 【请 iHear …】 / [For iHear …]", pattern: /【[請请]\s*iHear|\[For\s+iHear/i },
+  { mark: "〔發布當天填入〕 / 〔发布当天填入〕 / [filled in on the publication day]", pattern: /〔[發发]布[當当]天填入〕|\[filled in on the publication day\]/i },
+  { mark: "a review note (審閱說明 / 审阅说明 / Review note)", pattern: /^>\s*(?:\*\*)?\s*(?:審閱說明|审阅说明|Review note)/im },
+  { mark: "a title naming the review copy (審閱稿 / 审阅稿 / review copy)", pattern: /^# .*(?:審閱稿|审阅稿|review copy)/im },
+];
+
+/** The review-copy marks a text still carries (none for a text ready to publish). */
+export function reviewMarks(text) {
+  return REVIEW_MARKS.filter(({ pattern }) => pattern.test(String(text))).map(({ mark }) => mark);
 }
 
 /** The generated parts of the page: the robots meta (drafts only) and the three articles. */
@@ -295,10 +325,17 @@ export function policyProblems(html, inputs) {
     problems.push(...approvalProblems(state, inputs));
     const open = [...registry.values()].filter(decision => decision.status === "pending").map(decision => decision.id);
     if (open.length) problems.push(`Decisions still open: ${open.join(", ")}`);
-    for (const decision of [...registry.values(), ...(decisions?.oauthDecisions || [])].filter(item => item.status === "approved")) {
-      if (!filled(decision.decision) || !filled(decision.decidedBy) || !DATE.test(decision.decidedOn || "") || !filled(decision.evidence)) {
+    for (const decision of [...registry.values(), ...(decisions?.oauthDecisions || [])]) {
+      if (decision.status === "approved" && (!filled(decision.decision) || !filled(decision.decidedBy) || !DATE.test(decision.decidedOn || "") || !filled(decision.evidence))) {
         problems.push(`${decision.id} is marked approved without the decision, who decided, the date and where it is recorded`);
       }
+      for (const field of ["decidedBy", "evidence"]) {
+        if (typeof decision[field] === "string" && CONTACT_OR_LINK.test(decision[field])) problems.push(contactOrLinkProblem(`${decision.id}:`, field));
+      }
+    }
+    for (const language of POLICY_LANGUAGES) {
+      const text = inputs.sources?.[language.lang];
+      if (typeof text === "string") for (const mark of reviewMarks(text)) problems.push(`${language.lang}: an approved text must not carry review marks: ${mark}`);
     }
   }
   if (/給 iHear 內部|Internal note for iHear|给 iHear 内部|planning\/|\bH8\b/.test(html)) problems.push("Internal notes must not reach the page");
@@ -323,22 +360,47 @@ export function sitemapWithPrivacy(xml, shown) {
   return shown ? xml : xml.replace(/[ \t]*<url><loc>https:\/\/www\.ihearus\.org\/privacy<\/loc><\/url>(?:\r?\n)?/, "");
 }
 
+/** An approved policy is published everywhere: a build with no texts to show fails instead of leaving the page out. */
+export function missingTextProblems(inputs) {
+  return inputs.state.status === "approved" && !inputs.sources ? [`An approved policy is built from the texts committed in ${REPOSITORY_SOURCES}, and there are none`] : [];
+}
+
 const MARKER = /【待[決定] PD-\d\d|\[PENDING PD-\d\d/;
+
+/**
+ * The approved texts among the commit candidates: the three texts and the decision registry in
+ * content/privacy-policy, once the policy is approved and its approval record matches exactly these
+ * files (the build's own check). They are iHear's published policy, so they may repeat lines of the
+ * private drafts they were made from. Anything else, there or elsewhere, gets no such allowance.
+ */
+export function approvedRepositoryFiles(files, state) {
+  if (state?.status !== "approved") return new Set();
+  const texts = new Map(files.map(({ path: file, text }) => [file.replace(/\\/g, "/"), text]));
+  const at = name => texts.get(`${REPOSITORY_SOURCES}/${name}`);
+  const names = [...POLICY_LANGUAGES.map(language => language.file), "decisions.json"];
+  if (!names.every(name => typeof at(name) === "string")) return new Set();
+  const sources = Object.fromEntries(POLICY_LANGUAGES.map(language => [language.lang, at(language.file)]));
+  if (approvalProblems(state, { sources, decisionsText: at("decisions.json") }).length) return new Set();
+  return new Set(names.map(name => `${REPOSITORY_SOURCES}/${name}`));
+}
 
 /**
  * Before a commit (F-06): the files that would enter the public history must hold no draft. Checks
  * each candidate for the drafts' decision markers, rendered decision marks, draft texts inside the
- * repository, and (when the private drafts are at hand) any line of them.
+ * repository, and (when the private drafts are at hand) any line of them, except in the approved
+ * texts themselves (approvedRepositoryFiles).
  */
 export function commitCandidateProblems(files, { state, privateTexts = [] }) {
   const problems = [];
   const lines = new Set(privateTexts.flatMap(text => text.replace(/\r\n/g, "\n").split("\n").map(line => line.trim()).filter(line => line.length >= 30 && !/^\|[\s:|-]+\|$/.test(line))));
+  const approved = approvedRepositoryFiles(files, state);
   for (const { path: file, text } of files) {
     const normalized = file.replace(/\\/g, "/");
     if (normalized.startsWith(`${FIXTURE_DIR}/`)) continue;
     if (state.status !== "approved" && normalized.startsWith(`${REPOSITORY_SOURCES}/`)) problems.push(`${normalized}: draft texts must stay outside the repository`);
     if (MARKER.test(text)) problems.push(`${normalized}: carries a draft decision marker`);
     if (!normalized.startsWith("tests/") && /data-decision="PD-\d\d"/.test(text)) problems.push(`${normalized}: carries a rendered open decision`);
+    if (approved.has(normalized)) continue;
     for (const line of lines) if (text.includes(line)) { problems.push(`${normalized}: carries text from the private drafts`); break; }
   }
   return problems;
@@ -365,7 +427,10 @@ async function main() {
       for (const name of [...POLICY_LANGUAGES.map(language => language.file), "decisions.json"]) if (existsSync(path.join(privateDir, name))) privateTexts.push(await readFile(path.join(privateDir, name), "utf8"));
     }
     const problems = commitCandidateProblems(files, { state: inputs.state, privateTexts });
-    console.log(`checked ${files.length} commit candidates${privateTexts.length ? ` against ${privateTexts.length} private draft files` : " (private drafts not available here)"}`);
+    const approved = inputs.state.status !== "approved" ? "" : approvedRepositoryFiles(files, inputs.state).size
+      ? `; the approved texts in ${REPOSITORY_SOURCES} match the approval record`
+      : `; the texts in ${REPOSITORY_SOURCES} do not match the approval record, so they are compared like any other file`;
+    console.log(`checked ${files.length} commit candidates${privateTexts.length ? ` against ${privateTexts.length} private draft files` : " (private drafts not available here)"}${approved}`);
     if (problems.length) { console.error(`Draft content would enter the public history:\n- ${problems.join("\n- ")}`); process.exitCode = 1; }
     else console.log("no draft content in the commit candidates");
     return;
@@ -373,7 +438,8 @@ async function main() {
   const template = await readFile(path.join(root, "privacy.html"), "utf8");
   const problems = templateProblems(template);
   if (!inputs.sources) {
-    if (problems.length) throw new Error(`The privacy template is not clean:\n- ${problems.join("\n- ")}`);
+    problems.push(...missingTextProblems(inputs));
+    if (problems.length) throw new Error(`The privacy page cannot be built:\n- ${problems.join("\n- ")}`);
     console.log(`privacy.html template is clean (${inputs.state.status}); no policy texts configured, so a build leaves the page out`);
     return;
   }

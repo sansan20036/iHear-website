@@ -6,7 +6,7 @@
 // and every manual switch. Read-only requests to 127.0.0.1; every other address is blocked.
 import { spawn, execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 
@@ -14,7 +14,10 @@ const origin = 'http://127.0.0.1:3223';
 const PAGES = ['/', '/faq', '/privacy'];
 const ATTR = { en: 'en', zhTW: 'zh-Hant', zhCN: 'zh-Hans' };
 const browserDefault = locale => (/^zh/i.test(locale) ? (/tw|hk|mo|hant/i.test(locale) ? 'zhTW' : 'zhCN') : 'en');
-const previewEnv = { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy', VERCEL: '', VERCEL_ENV: '', NETLIFY: '', CONTEXT: '' };
+// /privacy: while the policy is a draft, the test fixture in an explicit local preview; once approved
+// (data/privacy-policy.json), the approved texts committed in the repository.
+const privacyApproved = JSON.parse(await readFile('data/privacy-policy.json', 'utf8')).status === 'approved';
+const previewEnv = { ...(privacyApproved ? { IHEAR_PRIVACY_PREVIEW: '', IHEAR_PRIVACY_SOURCES: '' } : { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy' }), VERCEL: '', VERCEL_ENV: '', NETLIFY: '', CONTEXT: '' };
 
 await mkdir('output', { recursive: true });
 execFileSync(process.execPath, ['scripts/prepare-public.mjs'], { env: { ...process.env, ...previewEnv }, stdio: 'pipe' });

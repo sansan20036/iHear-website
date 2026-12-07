@@ -4,7 +4,7 @@
 // 127.0.0.1; every other address is blocked.
 import { execFileSync, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 
@@ -38,8 +38,11 @@ function contrastOf(selector) {
 }
 
 await mkdir('output', { recursive: true });
-// A default build leaves the draft out (fail closed): render the test fixture in an explicit local preview.
-const privacyPreview = { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy' };
+// While the policy is a draft, a default build leaves it out (fail closed): render the test fixture in
+// an explicit local preview. Once approved (data/privacy-policy.json), the approved texts committed in
+// the repository are what every build shows: no draft notice, no open decision.
+const approved = JSON.parse(await readFile('data/privacy-policy.json', 'utf8')).status === 'approved';
+const privacyPreview = approved ? { IHEAR_PRIVACY_PREVIEW: '', IHEAR_PRIVACY_SOURCES: '' } : { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy' };
 execFileSync(process.execPath, ['scripts/prepare-public.mjs'], { env: { ...process.env, ...privacyPreview, VERCEL: '', VERCEL_ENV: '' }, stdio: 'pipe' });
 const data = await mkdtemp(path.resolve('output/privacy-smoke-'));
 const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '3215'], {
@@ -108,23 +111,29 @@ try {
       assert.deepEqual(visible, [lang], `${viewport.name}: only the ${lang} policy is shown`);
       const headings = await page.$$eval('h1', items => items.filter(item => item.offsetParent !== null).map(item => item.textContent.trim()));
       assert.deepEqual(headings, [title], `${viewport.name}: one visible h1 in ${lang}`);
-      const notice = await page.$eval(`article[lang="${lang}"] .policy-draft-notice`, element => element.offsetParent !== null);
-      assert.ok(notice, `${viewport.name}: the draft notice is visible in ${lang}`);
+      if (approved) {
+        assert.equal(await page.locator(`article[lang="${lang}"] .policy-draft-notice, article[lang="${lang}"] .policy-pending`).count(), 0, `${viewport.name}: the approved policy carries no draft notice or open decision in ${lang}`);
+      } else {
+        const notice = await page.$eval(`article[lang="${lang}"] .policy-draft-notice`, element => element.offsetParent !== null);
+        assert.ok(notice, `${viewport.name}: the draft notice is visible in ${lang}`);
+      }
       const footer = page.locator('a.foot-privacy');
       await footer.scrollIntoViewIfNeeded();
       assert.ok(await footer.isVisible(), `${viewport.name}: the footer link is visible in ${lang}`);
       assert.equal((await footer.innerText()).trim(), title, `${viewport.name}: the footer link reads ${title}`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${viewport.name}: no sideways scrolling in ${lang}`);
-      for (const selector of [`article[lang="${lang}"] .policy-draft-notice`, `article[lang="${lang}"] .policy-pending`, 'a.foot-privacy', `article[lang="${lang}"] h2`, `article[lang="${lang}"] p`]) {
+      const draftOnly = approved ? [] : [`article[lang="${lang}"] .policy-draft-notice`, `article[lang="${lang}"] .policy-pending`];
+      for (const selector of [...draftOnly, 'a.foot-privacy', `article[lang="${lang}"] h2`, `article[lang="${lang}"] p`]) {
         const ratio = await page.evaluate(contrastOf, selector);
         assert.ok(ratio >= 4.5, `${viewport.name} ${lang}: ${selector} contrast ${ratio?.toFixed(2)} is at least 4.5`);
         checks.push(ratio);
       }
     }
-    // Wide tables scroll inside their own region on a phone, not the page.
+    // Wide tables scroll inside their own region on a phone, not the page (the fixture has a table;
+    // the approved texts are checked for whichever tables they have).
     if (viewport.name === 'phone') {
       const scrolls = await page.$$eval('article[lang="zh-Hans"] .policy-table-wrap', wraps => wraps.map(wrap => wrap.scrollWidth > wrap.clientWidth && wrap.tabIndex === 0));
-      assert.ok(scrolls.length >= 1 && scrolls.every(Boolean), 'Phone: each table scrolls within its keyboard-focusable region');
+      assert.ok((approved || scrolls.length >= 1) && scrolls.every(Boolean), 'Phone: each table scrolls within its keyboard-focusable region');
     }
     // The link from the home page footer, in the language the visitor chose.
     await page.goto(`${origin}/`, { waitUntil: 'networkidle' });
@@ -136,7 +145,7 @@ try {
     assert.deepEqual(errors, [], `${viewport.name}: no script errors`);
     await context.close();
   }
-  console.log(`Privacy page passed in a browser: server and page languages agree (3 browser languages, 9 switch-and-reload checks); phone and desktop, three languages, footer link, no sideways scrolling, keyboard skip link, ${checks.length} contrast checks (lowest ${Math.min(...checks).toFixed(2)}:1).`);
+  console.log(`Privacy page passed in a browser (${approved ? 'approved policy from the repository' : 'draft, test fixture in a local preview'}): server and page languages agree (3 browser languages, 9 switch-and-reload checks); phone and desktop, three languages, footer link, no sideways scrolling, keyboard skip link, ${checks.length} contrast checks (lowest ${Math.min(...checks).toFixed(2)}:1).`);
 } catch (error) {
   console.error(logs.slice(-3000));
   throw error;

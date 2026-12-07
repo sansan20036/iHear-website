@@ -15,6 +15,7 @@ import { readSiteMediaObject } from "../lib/site-media-storage";
 import { readContentStore } from "../lib/content-store";
 import { publicSiteMediaAsset } from "../lib/site-media-types";
 import { servePublicPage, PUBLIC_PAGES } from "../lib/public-page";
+import { PRIVACY_POLICY_APPROVED } from "../lib/privacy-policy";
 import { getCurrentSiteMetrics } from "../lib/impact-store";
 beforeEach(() => {
   vi.resetAllMocks();
@@ -168,9 +169,18 @@ test("recreating a slot with the same record version gets a different cache URL"
   expect(replacement.variants[0]).not.toHaveProperty("storagePath");
 });
 
-test("/privacy answers 404 without an explicit local preview (fail closed), before reading its template", async () => {
+test("/privacy: a draft answers 404 without an explicit local preview (fail closed), before reading its template; an approved policy is served in production", async () => {
+  // The status the server was built with (data/privacy-policy.json); tests/privacy-policy.test.mjs
+  // checks both statuses on a pinned copy.
   vi.stubEnv("IHEAR_PRIVACY_PREVIEW", "");
+  vi.stubEnv("VERCEL_ENV", "production");
+  readFile.mockResolvedValue('<html lang="en"><head></head><body><h1 data-editable-content="test.heading">Privacy</h1></body></html>');
   const response = await servePublicPage(new Request("https://www.ihearus.org/privacy"), "/privacy");
-  expect(response.status).toBe(404);
-  expect(readFile).not.toHaveBeenCalled();
+  if (PRIVACY_POLICY_APPROVED) {
+    expect(response.status).toBe(200);
+    expect(readFile).toHaveBeenCalled();
+  } else {
+    expect(response.status).toBe(404);
+    expect(readFile).not.toHaveBeenCalled();
+  }
 });

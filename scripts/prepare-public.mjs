@@ -2,7 +2,7 @@ import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs
 import path from "node:path";
 import { prepareAcademy } from "./prepare-academy.mjs";
 import { applyClassroomEntry, applyClassroomSwitch, readClassroomEntrySwitch } from "./classroom-entry.mjs";
-import { applyPolicyRegions, applyPrivacyLink, policyProblems, privacyPolicyShown, readPolicyInputs, renderPolicyRegions, sitemapWithPrivacy, templateProblems } from "./privacy-policy.mjs";
+import { applyPolicyRegions, applyPrivacyLink, missingTextProblems, policyProblems, privacyPolicyShown, readPolicyInputs, renderPolicyRegions, sitemapWithPrivacy, templateProblems } from "./privacy-policy.mjs";
 
 const root = process.cwd();
 // The online classroom's release switch: off, the home page entries are left out of the built
@@ -12,6 +12,9 @@ const classroomEntryReleased = await readClassroomEntrySwitch(root);
 // The page is built only with texts to show and only in an explicit local preview or once approved;
 // anywhere else the page, its footer link and its sitemap entry are left out (scripts/privacy-policy.mjs).
 const privacyInputs = await readPolicyInputs(root);
+// Once approved, the page is published everywhere (the server serves it too): no texts is an error.
+const missingPrivacyTexts = missingTextProblems(privacyInputs);
+if (missingPrivacyTexts.length) throw new Error(`The privacy page cannot be built: ${missingPrivacyTexts.join("; ")}`);
 const privacyShown = Boolean(privacyInputs.sources) && privacyPolicyShown(privacyInputs.state);
 const publicDir = path.join(root, "public");
 const privateDir = path.join(root, ".private");

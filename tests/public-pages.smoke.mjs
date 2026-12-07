@@ -1,7 +1,7 @@
 // Exercise the actual built Next routes; only local, read-only HTTP requests.
 import { execFileSync, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 const origin = 'http://127.0.0.1:3214';
 const pages = ['/', '/about', '/programs', '/impact', '/team', '/submit-bio', '/stories', '/get-involved', '/academy', '/donate', '/resources', '/faq', '/contact', '/events', '/privacy'];
@@ -127,9 +127,13 @@ async function checkAcademyPage(page, lang) {
 }
 
 await mkdir('output', { recursive: true });
-// The privacy page is left out of a default build (fail closed): render it from the test fixture
-// in an explicit local preview, and put the default pages back at the end.
-const privacyPreview = { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy', VERCEL_ENV: '' };
+// While the policy is a draft, the privacy page is left out of a default build (fail closed): render
+// it from the test fixture in an explicit local preview, and put the default pages back at the end.
+// Once approved (data/privacy-policy.json), every build shows the approved texts from the repository.
+const privacyApproved = JSON.parse(await readFile('data/privacy-policy.json', 'utf8')).status === 'approved';
+const privacyPreview = privacyApproved
+  ? { IHEAR_PRIVACY_PREVIEW: '', IHEAR_PRIVACY_SOURCES: '', VERCEL_ENV: '' }
+  : { IHEAR_PRIVACY_PREVIEW: '1', IHEAR_PRIVACY_SOURCES: 'tests/fixtures/privacy-policy', VERCEL_ENV: '' };
 execFileSync(process.execPath, ['scripts/prepare-public.mjs'], { env: { ...process.env, ...privacyPreview }, stdio: 'pipe' });
 const isolatedData = await mkdtemp(path.resolve('output/public-smoke-'));
 const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '3214'], {
@@ -190,16 +194,18 @@ try {
     assert.equal(final.status, 200, `Old Academy URL remains usable: ${alias}`);
     assert.equal(final.url, origin + destination, `Old Academy URL resolves without a redirect loop: ${alias}`);
   }
-  // The privacy policy (2026-11-10): a draft, in three languages chosen like every page, not indexed,
-  // linked from every public page's footer and listed in the sitemap of a local or preview build.
+  // The privacy policy (2026-11-10): in three languages chosen like every page, linked from every
+  // public page's footer and listed in the sitemap. A draft (local preview) is not indexed and says it
+  // is a draft in every language; an approved policy is indexable and carries no draft notice or mark.
   for (const [cookie, lang, title] of [['en', 'en', 'Privacy Policy'], ['zhTW', 'zh-Hant', '隱私權政策'], ['zhCN', 'zh-Hans', '隐私政策']]) {
     const response = await fetch(origin + '/privacy', { headers: { cookie: `ihear-lang=${cookie}` } });
     assert.equal(response.status, 200, `/privacy (${cookie})`);
     const html = await response.text();
     assert.equal(tags(html, 'html')[0]?.lang, lang, `Privacy page language: ${cookie}`);
-    assert.equal(tags(html, 'meta').filter(meta => meta.name === 'robots' && meta.content === 'noindex').length, 1, 'A draft policy is not indexed');
+    assert.equal(tags(html, 'meta').filter(meta => meta.name === 'robots' && meta.content === 'noindex').length, privacyApproved ? 0 : 1, privacyApproved ? 'The approved policy may be indexed' : 'A draft policy is not indexed');
     assert.deepEqual(tags(html, 'article').map(article => article.lang), ['en', 'zh-Hant', 'zh-Hans'], 'All three languages are in the page');
-    assert.equal((html.match(/class="policy-draft-notice"/g) || []).length, 3, 'Every language says it is a draft');
+    assert.equal((html.match(/class="policy-draft-notice"/g) || []).length, privacyApproved ? 0 : 3, privacyApproved ? 'The approved policy carries no draft notice' : 'Every language says it is a draft');
+    if (privacyApproved) assert.doesNotMatch(html, /data-decision="PD-/, 'The approved policy shows no open decision');
     assert.ok(html.includes(`<h1 id="privacy-${lang}-title">${title}</h1>`), `Privacy title: ${lang}`);
     assert.equal(tags(html, 'link').find(link => link.rel === 'canonical')?.href, 'https://www.ihearus.org/privacy');
   }
