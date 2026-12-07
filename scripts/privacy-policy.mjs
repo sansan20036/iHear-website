@@ -413,7 +413,9 @@ async function main() {
   const inputs = await readPolicyInputs(root);
   if (mode === "--guard") {
     const { execFileSync } = await import("node:child_process");
-    const listed = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+    // CI checks out the repository as another user than its container runs as, so git refuses
+    // ("dubious ownership") unless told otherwise; only a file list is read here.
+    const listed = execFileSync("git", ["-c", "safe.directory=*", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
     const files = [];
     for (const file of listed) {
       if (!existsSync(path.join(root, file))) continue;

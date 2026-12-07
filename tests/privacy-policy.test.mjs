@@ -109,7 +109,8 @@ describe('F-06: no policy content in the repository', () => {
   });
 
   test('right now, nothing that would be committed carries draft content', async () => {
-    const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+    // As in scripts/privacy-policy.mjs --guard: CI's container is not the checkout's owner.
+    const listed = execFileSync('git', ['-c', 'safe.directory=*', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
     const files = [];
     for (const file of listed) {
       if (!existsSync(file)) continue;
