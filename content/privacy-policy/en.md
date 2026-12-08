@@ -1,7 +1,7 @@
 # iHear Privacy Policy
 
-**Effective date:** December 8, 2026
-**Last updated:** December 8, 2026
+**Effective date:** December 9, 2026
+**Last updated:** December 9, 2026
 
 ## 1. Who we are
 
