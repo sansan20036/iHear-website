@@ -225,14 +225,17 @@ for (const route of cmsPages) {
 }
 
 // Ten sessions are 10% off; NT$ and US$ prices are set separately.
+// These are the prices published in the Academy CMS, not the repository's template
+// defaults: the two NT$1,000 options' US$ prices were changed there to US$35 (ten
+// sessions US$315) between 2026-12-06 and 2026-12-07.
 const academyPrices = [
   ["TWD", "45", "highschool", "NT$800", "NT$7,200"],
   ["TWD", "45", "college", "NT$1,000", "NT$9,000"],
   ["TWD", "60", "highschool", "NT$1,000", "NT$9,000"],
   ["TWD", "60", "college", "NT$1,400", "NT$12,600"],
   ["USD", "45", "highschool", "US$25", "US$225"],
-  ["USD", "45", "college", "US$34", "US$306"],
-  ["USD", "60", "highschool", "US$34", "US$306"],
+  ["USD", "45", "college", "US$35", "US$315"],
+  ["USD", "60", "highschool", "US$35", "US$315"],
   ["USD", "60", "college", "US$45", "US$405"],
 ];
 
