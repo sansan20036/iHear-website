@@ -238,3 +238,25 @@ body:has(.admin-app) > :is(.site-theme-trigger,.ihear-layout-trigger,.ihear-inli
 .admin-calendar-description { white-space:pre-line; margin:4px 0 8px; }
 .admin-calendar-confirm p { color:var(--admin-ink) !important; font-weight:700; }
 @media (max-width:640px){ .admin-calendar-form .admin-form-grid { grid-template-columns:1fr; } }
+/* Short links (/admin/links, 2026-12-10): reuses the calendar's form and list styles. */
+.admin-links-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.admin-links-address { font-weight:800; color:var(--admin-navy); overflow-wrap:anywhere; }
+.admin-links-badge { font-size:12px; font-weight:700; border-radius:999px; padding:2px 10px; background:#eef2fb; color:var(--admin-navy); }
+.admin-links-badge.off { background:#fff0f2; color:var(--admin-danger); }
+.admin-links-badge.muted { background:#f1f3f6; color:var(--admin-muted); }
+.admin-links-target { margin:4px 0 8px; font-size:14px; overflow-wrap:anywhere; }
+.admin-links-target span { color:var(--admin-muted); }
+.admin-links-entry h3 { margin:8px 0 2px; }
+.admin-links-children { border-top:1px solid var(--admin-line); margin-top:14px; padding-top:12px; }
+.admin-links-children h4 { margin:0 0 8px; color:var(--admin-navy); }
+.admin-links-children ul { list-style:none; margin:0 0 12px; padding:0; display:grid; gap:10px; }
+.admin-links-children li { border:1px solid var(--admin-line); border-radius:12px; padding:12px; background:#fbfcfe; }
+.admin-links-children li[data-enabled="false"], .admin-links-entry[data-enabled="false"] { background:#f6f7f9; }
+.admin-links-prefixed { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.admin-links-prefixed > span { color:var(--admin-muted); font-weight:700; overflow-wrap:anywhere; }
+.admin-links-prefixed input { flex:1 1 160px; min-width:0; }
+.admin-links-modes { border:0; margin:0; padding:0; display:grid; gap:8px; }
+.admin-links-modes legend { font-weight:700; margin-bottom:6px; }
+.admin-links-modes small { display:block; color:var(--admin-muted); font-weight:400; }
+.admin-links-warning { color:var(--admin-danger); font-weight:700; }
+.admin-links .admin-page-head > .admin-actions { flex-shrink:0; }.admin-links .admin-page-head .admin-button { white-space:nowrap; }

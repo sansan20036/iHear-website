@@ -37,8 +37,10 @@ function ShellContent({ children }: { children: React.ReactNode }) {
   // 2026-11-29 (the user: the fixed rooms' page could not be found; no link led to it): the fixed
   // rooms' own page, owner-only like the overview. Its label must not contain 線上教室.
   const rooms = locale === "en" ? "Fixed rooms" : "固定教室";
+  // 2026-12-10: short links (ihearus.org/<name>) and their pages of links; all administrators, like the calendar.
+  const shortLinks = locale === "en" ? "Short links" : locale === "zhHans" ? "短网址" : "短網址";
   const links = [
-    ["/admin", text.overview, "⌂"], ["/admin/content", text.content, "✎"], ["/admin/academy", academy, "$"], ["/admin/calendar", calendar, "📅"], ["/admin/team", text.team, "👥"],
+    ["/admin", text.overview, "⌂"], ["/admin/content", text.content, "✎"], ["/admin/academy", academy, "$"], ["/admin/calendar", calendar, "📅"], ["/admin/links", shortLinks, "🔗"], ["/admin/team", text.team, "👥"],
     ["/admin/impact", text.impact, "▥"], ["/admin/media", text.media, "▧"], ["/admin/resources", text.resources, "☷"], ["/admin/trash", text.trash, "♲"],
     ...(principal.role === "owner" ? [["/admin/classrooms", classrooms, "▶"], ["/admin/classrooms/rooms", rooms, "▣"], ["/admin/admins", text.admins, "⚙"]] : []),
   ];

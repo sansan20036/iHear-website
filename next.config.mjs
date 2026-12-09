@@ -14,10 +14,10 @@ const htmlRoutes = [
   ["privacy", "privacy.html"],
 ];
 
-// 2026-12-09: /reflection forwards to the tutors' lesson-reflection form, a Google Apps Script web app that
-// iHear owns and edits. Not permanent on purpose: the form's address may change, and no browser may keep the
-// old one. This site collects and stores nothing for it.
-const REFLECTION_FORM = "https://script.google.com/macros/s/AKfycbzB2jrVcUq8sMGL2YQtCZn5iO780tAPCsOZM-g4R9t4_mdPXzXV4MQSBad5zeoYR3nh/exec";
+// /reflection (the tutors' lesson-reflection form, 2026-12-09) is a short link now: managed in
+// /admin/links, built in at lib/short-links-types.ts (REFLECTION_FORM_URL) for when the database
+// row is missing or unreachable, and answered by app/[publicPage]/route.ts. No redirect here may
+// take a short link's name: a rule in this file would answer before the short link is read.
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -50,7 +50,6 @@ const nextConfig = {
       { source: "/academy/en/index.html", destination: "/academy/courses?entry=official", permanent: false },
       { source: "/academy/courses/index.html", destination: "/academy/courses?entry=official", permanent: true },
       { source: "/academy/courses/zh/index.html", destination: "/academy/courses/zh?entry=official", permanent: true },
-      { source: "/reflection", destination: REFLECTION_FORM, permanent: false },
       ...htmlRoutes.map(([source, destination]) => ({
         source: `/${destination}`,
         destination: `/${source}`,

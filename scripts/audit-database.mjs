@@ -485,6 +485,7 @@ try {
             WHEN key = 'academy_content_v2' THEN 60000
             WHEN key = 'academy_pricing_v1' THEN 8000
             WHEN key = 'home_calendar_v1' THEN 400000
+            WHEN key = 'short_links_v1' THEN 300000
             ELSE 500
           END)
           OR record_version < 1

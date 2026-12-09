@@ -92,12 +92,20 @@ describe("production operations configuration", () => {
 
   // 2026-12-09: ihearus.org/reflection forwards to the tutors' lesson-reflection form (a Google Apps Script web
   // app iHear owns). Temporary on purpose, so a changed form address is never stuck in a browser.
-  it("forwards /reflection to the tutors' reflection form, and not for good", async () => {
+  // 2026-12-10: it is a short link now (/admin/links); the next.config.mjs rule is gone, because a rule
+  // there would answer before the short link is read. Built in for when the database row is missing.
+  it("forwards /reflection to the tutors' reflection form through the short links, and not for good", async () => {
+    const REFLECTION = "https://script.google.com/macros/s/AKfycbzB2jrVcUq8sMGL2YQtCZn5iO780tAPCsOZM-g4R9t4_mdPXzXV4MQSBad5zeoYR3nh/exec";
     const nextConfig = (await import("../next.config.mjs")).default;
-    const rules = (await nextConfig.redirects()).filter(rule => rule.source === "/reflection");
-    expect(rules).toHaveLength(1);
-    expect(rules[0].permanent).toBe(false);
-    expect(rules[0].destination).toMatch(/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/);
+    expect((await nextConfig.redirects()).filter(rule => /reflection/i.test(rule.source))).toEqual([]);
+    const { REFLECTION_FORM_URL, builtinShortLinks, resolveShortLink } = await import("../lib/short-links-types");
+    expect(REFLECTION_FORM_URL).toBe(REFLECTION);
+    expect(resolveShortLink(builtinShortLinks(), ["reflection"])).toEqual({ kind: "redirect", target: REFLECTION });
+    // The draft migration seeds exactly the built-in document.
+    const seed = /VALUES \(\s*'short_links_v1',\s*'([^']+)'/.exec(await read("db/short-links/033_short_links.sql"))?.[1];
+    expect(JSON.parse(seed)).toEqual(builtinShortLinks());
+    // A temporary redirect (307), never a permanent one.
+    expect(await read("lib/short-links-public.ts")).toMatch(/status: 307/);
   });
   it("makes the database audit look up every table it expects", async () => {
     const audit = await read("scripts/audit-database.mjs");

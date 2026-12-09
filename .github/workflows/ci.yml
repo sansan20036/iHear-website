@@ -119,6 +119,13 @@ jobs:
           RECORDING_WATCH_PG: '1'
         run: npm run test:recording-watch:postgres
 
+      # Draft 033 (2026-12-10): short links on today's production structure (030, 031, 032): the seed,
+      # the two widened checks, saves with audit entries, the down file and a rerun.
+      - name: Short links on PostgreSQL (draft 033)
+        env:
+          SHORT_LINKS_PG: '1'
+        run: npm run test:short-links:postgres
+
       - name: Keep the load results
         if: always()
         uses: actions/upload-artifact@v7

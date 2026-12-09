@@ -20,7 +20,7 @@ export type AdminActivity = {
   actorEmail: string;
   actorRole: "owner" | "editor";
   action: string;
-  entityType: "team" | "impact" | "admin" | "resource" | "academy" | "calendar" | "classroom";
+  entityType: "team" | "impact" | "admin" | "resource" | "academy" | "calendar" | "classroom" | "short_link";
   entityId: string;
   changedFields: string[];
   entityStatus: string | null;
