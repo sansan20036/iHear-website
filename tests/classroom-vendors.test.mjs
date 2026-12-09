@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CLASSROOM_CAPABILITIES, classroomBrowserOf, classroomDeviceOf, deviceLimits, shareBlockOf } from "../lib/classroom-capabilities";
 import { handCommand, ROOM_NEWS_COMMAND, zoomBoardCommand } from "../lib/classroom-chat";
-import { BOARD_SEEN_WAIT_MS, BOARD_WORD_EVERY_MS, BOARD_WORD_LASTS_MS, hostReportFor, LcicEmbedAdapter, LCIC_FRAME_PERMISSIONS, MediaAdapterUnavailableError, ownVideoRatio, videoRatioOf, ZoomVideoSdkMediaAdapter, zoomDisplayNameOf } from "../lib/classroom-media";
+import { BOARD_SEEN_WAIT_MS, BOARD_WORD_EVERY_MS, BOARD_WORD_LASTS_MS, hostReportFor, LcicEmbedAdapter, LCIC_FRAME_PERMISSIONS, MediaAdapterUnavailableError, ownVideoRatio, videoRatioOf, ZoomVideoSdkMediaAdapter, zoomDisplayNameOf, zoomSenderIdOf } from "../lib/classroom-media";
 import { ClassroomProviderUnavailableError, classroomProvider } from "../lib/classroom-provider";
 import { isTestLesson, LcicApiError, lcicStatusOf, memoryRoomRegistry, tc3Sign, tencentLcicConfig, tencentLcicProvider, verifyLcicCallback } from "../lib/classroom-vendors/tencent-lcic";
 import { zoomApiToken, zoomSessionPath, zoomVideoSdkConfig, zoomVideoSdkProvider } from "../lib/classroom-vendors/zoom-video-sdk";
@@ -1162,6 +1162,77 @@ describe("browser adapters", () => {
       await flush();
       expect(unseen()).toEqual([true, false]);
       expect(events.filter(event => event.type === "whiteboard").at(-1).state).toBe("viewing");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Real Zoom, 2026-12-09 (the short sitting on 2753b0b): SDK 2.6.0 gives "command-channel-message" its
+  // senderId as a string of digits (its types say number), and the number-only checks dropped every word:
+  // no raised hand reached anyone else, no phone heard of a Zoom whiteboard, no room-news nudge arrived.
+  test("CS-0: zoomSenderIdOf takes Zoom's sender as a positive whole number or a string of its digits; anything else is nobody", () => {
+    expect(zoomSenderIdOf(16778240)).toBe(16778240);
+    expect(zoomSenderIdOf("16778240")).toBe(16778240);
+    expect(zoomSenderIdOf(" 7 ")).toBe(7);
+    for (const value of ["undefined", "", "  ", "0", "7a", "3.5", "-3", "1e3", "0x10", "1234567890123456", 0, -3, 3.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, null, undefined, {}, [7], true]) {
+      expect(zoomSenderIdOf(value)).toBeNull();
+    }
+  });
+
+  test("CS-1: hands with Zoom's string senderId: another student's raised hand shows, the tutor's word lowers this page's hand and another student's cannot, this page's own word coming back is no second hand, and an unknown sender changes nothing", async () => {
+    const { zoom, adapter, events } = await studentJoined();
+    zoom.users.push({ userId: 3, displayName: "TEST-S02" });
+    const command = zoom.handlers.get("command-channel-message");
+    command({ senderId: "3", text: handCommand(true) });
+    expect(handsOf(events)).toEqual([{ id: "3", name: "TEST-S02", self: false }]);
+    expect(await adapter.setHand(true)).toBe(true);
+    expect(handsOf(events).map(hand => hand.id).sort()).toEqual(["1", "3"]);
+    command({ senderId: "1", text: handCommand(true) });
+    command({ senderId: "undefined", text: handCommand(true) });
+    command({ senderId: "", text: handCommand(true) });
+    expect(handsOf(events).map(hand => hand.id).sort()).toEqual(["1", "3"]);
+    command({ senderId: "3", text: handCommand(false, 1) });
+    expect(handsOf(events).some(hand => hand.self)).toBe(true);
+    command({ senderId: "2", text: handCommand(false, 1) });
+    expect(handsOf(events)).toEqual([{ id: "3", name: "TEST-S02", self: false }]);
+    command({ senderId: "3", text: handCommand(false) });
+    expect(handsOf(events)).toEqual([]);
+    notReported(events);
+  });
+
+  test("CS-2: the room-news word with Zoom's string senderId is news from another page; this page's own word and an unknown sender are not", async () => {
+    const { zoom, events } = await joined();
+    const command = zoom.handlers.get("command-channel-message");
+    command({ senderId: "1", text: ROOM_NEWS_COMMAND });
+    command({ senderId: "undefined", text: ROOM_NEWS_COMMAND });
+    expect(events.filter(event => event.type === "room-news")).toHaveLength(0);
+    command({ senderId: "2", text: ROOM_NEWS_COMMAND });
+    expect(events.filter(event => event.type === "room-news")).toHaveLength(1);
+    expect(events.filter(event => event.type === "hands" || event.type === "board-unseen")).toHaveLength(0);
+  });
+
+  test("CS-3: the Zoom-whiteboard word with Zoom's string senderId: a page that shows no board is told after BOARD_SEEN_WAIT_MS, untold by the presenter's closing word or when the presenter leaves (Zoom names them by number there); its own word and an unknown sender change nothing", async () => {
+    const { zoom, adapter, events } = await joined();
+    vi.useFakeTimers(boardTimers);
+    try {
+      const command = zoom.handlers.get("command-channel-message");
+      const unseen = () => events.filter(event => event.type === "board-unseen").map(event => event.open);
+      command({ senderId: "7", text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen()).toEqual([true]);
+      command({ senderId: "7", text: zoomBoardCommand(false) });
+      expect(unseen()).toEqual([true, false]);
+      command({ senderId: "7", text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen()).toEqual([true, false, true]);
+      zoom.handlers.get("user-removed")([{ userId: 7 }]);
+      expect(unseen()).toEqual([true, false, true, false]);
+      command({ senderId: "1", text: zoomBoardCommand(true) });
+      command({ senderId: "undefined", text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS * 2);
+      expect(unseen()).toHaveLength(4);
+      expect(events.filter(event => event.type === "hands" || event.type === "room-news")).toHaveLength(0);
+      await adapter.leave();
     } finally {
       vi.useRealTimers();
     }

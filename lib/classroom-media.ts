@@ -907,6 +907,17 @@ function zoomErrorCodeOf(error: unknown): number | null {
   const code = error && typeof error === "object" ? (error as { errorCode?: unknown }).errorCode : undefined;
   return typeof code === "number" && Number.isInteger(code) && code >= 0 && code < 100_000 ? code : null;
 }
+// Who sent a message on Zoom's command channel, as the user id the rest of Zoom uses (a number).
+// Real Zoom, 2026-12-09 (the short sitting on 2753b0b): SDK 2.6.0 gives "command-channel-message"
+// its senderId as a STRING (index.esm.js builds it as `${user.userId}`), although its own types say
+// number. Until then every word on the channel was dropped by a number check: raised hands never
+// reached anyone, nor the Zoom-whiteboard word or the room-news nudge. A positive whole number, or a
+// string of its digits, counts; anything else ("undefined" when Zoom does not know the sender, 0, which
+// Zoom uses for "everyone") is nobody.
+export function zoomSenderIdOf(value: unknown): number | null {
+  const id = typeof value === "number" ? value : typeof value === "string" && /^\d{1,15}$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
 type DeviceAnswer = { state: DeviceState; problem?: DeviceProblem };
 // "Turn on sound" refused: Zoom's muted audio still needs the microphone, so a microphone that is
 // blocked, missing or busy (Zoom's AUDIO_CAPTURE_FAILED among them) is "capture"; anything else "error".
@@ -1213,7 +1224,7 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       // Who is talking, loudest first (Zoom's ActiveSpeaker list), for the ring around their tile.
       listen("active-speaker", (payload) => this.hearSpeakers(payload));
       listen("chat-on-message", (payload) => this.receiveChat(payload as ZoomChatMessage));
-      listen("command-channel-message", (payload) => this.receiveCommand(payload as { senderId?: number; text?: string }));
+      listen("command-channel-message", (payload) => this.receiveCommand(payload as { senderId?: unknown; text?: string }));
       listen("peer-video-state-change", (payload) => void this.peerVideo(payload as { action?: string; userId?: number }));
       // Round 17: Zoom says when a video's real shape differs from its player's (a phone held upright
       // sends 9:16); the player takes that shape and covers its tile (classroom.css).
@@ -1871,22 +1882,23 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
 
   // A hand raised or lowered by someone in the session. Lowering someone else's counts only from the
   // host (the tutor); anything else on the channel is not ours and is ignored.
-  private receiveCommand(payload: { senderId?: number; text?: string }) {
+  private receiveCommand(payload: { senderId?: unknown; text?: string }) {
+    // Real Zoom sends the sender as a string of digits (zoomSenderIdOf); a number is taken as well.
+    const sender = zoomSenderIdOf(payload?.senderId);
+    const self = this.client?.getCurrentUserInfo()?.userId;
     // Round 18n: another page says the room channel has news (this page's own is not news to it).
     if (isRoomNewsCommand(payload?.text)) {
-      if (typeof payload?.senderId === "number" && payload.senderId !== this.client?.getCurrentUserInfo()?.userId) this.emit({ type: "room-news", at: this.now() });
+      if (sender !== null && sender !== self) this.emit({ type: "room-news", at: this.now() });
       return;
     }
     // 2026-12-09: another page says it presents Zoom's whiteboard, or that it closed it.
     const boardWord = parseZoomBoardCommand(payload?.text);
     if (boardWord !== null) {
-      this.hearBoardWord(payload?.senderId, boardWord);
+      if (sender !== null) this.hearBoardWord(sender, boardWord);
       return;
     }
     const command = parseHandCommand(payload?.text);
-    const sender = payload?.senderId;
-    if (!command || typeof sender !== "number") return;
-    const self = this.client?.getCurrentUserInfo()?.userId;
+    if (!command || sender === null) return;
     if (command.for !== undefined) {
       if (!this.isHost(sender)) return;
       if (command.for === self) this.handUp = false;
