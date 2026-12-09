@@ -89,6 +89,16 @@ describe("production operations configuration", () => {
     expect(redirects).toContainEqual({ source: "/academy/courses/zh/index.html", destination: "/academy/courses/zh?entry=official", permanent: true });
     expect(redirects.some(rule => rule.source === "/academy/courses" || rule.source === "/academy/courses/zh")).toBe(false);
   });
+
+  // 2026-12-09: ihearus.org/reflection forwards to the tutors' lesson-reflection form (a Google Apps Script web
+  // app iHear owns). Temporary on purpose, so a changed form address is never stuck in a browser.
+  it("forwards /reflection to the tutors' reflection form, and not for good", async () => {
+    const nextConfig = (await import("../next.config.mjs")).default;
+    const rules = (await nextConfig.redirects()).filter(rule => rule.source === "/reflection");
+    expect(rules).toHaveLength(1);
+    expect(rules[0].permanent).toBe(false);
+    expect(rules[0].destination).toMatch(/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/);
+  });
   it("makes the database audit look up every table it expects", async () => {
     const audit = await read("scripts/audit-database.mjs");
     const query = audit.match(/const tables = await sql`([\s\S]*?)`;/)?.[1] ?? "";

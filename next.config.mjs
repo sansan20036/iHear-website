@@ -14,6 +14,11 @@ const htmlRoutes = [
   ["privacy", "privacy.html"],
 ];
 
+// 2026-12-09: /reflection forwards to the tutors' lesson-reflection form, a Google Apps Script web app that
+// iHear owns and edits. Not permanent on purpose: the form's address may change, and no browser may keep the
+// old one. This site collects and stores nothing for it.
+const REFLECTION_FORM = "https://script.google.com/macros/s/AKfycbzB2jrVcUq8sMGL2YQtCZn5iO780tAPCsOZM-g4R9t4_mdPXzXV4MQSBad5zeoYR3nh/exec";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   turbopack: {
@@ -45,6 +50,7 @@ const nextConfig = {
       { source: "/academy/en/index.html", destination: "/academy/courses?entry=official", permanent: false },
       { source: "/academy/courses/index.html", destination: "/academy/courses?entry=official", permanent: true },
       { source: "/academy/courses/zh/index.html", destination: "/academy/courses/zh?entry=official", permanent: true },
+      { source: "/reflection", destination: REFLECTION_FORM, permanent: false },
       ...htmlRoutes.map(([source, destination]) => ({
         source: `/${destination}`,
         destination: `/${source}`,
