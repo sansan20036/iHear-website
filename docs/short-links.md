@@ -12,7 +12,9 @@ Administrators manage `ihearus.org/<name>` and `ihearus.org/<name>/<link>` in `/
   `lib/short-links-types.ts`) and seeded by the draft migration, so it keeps working before the
   migration, after it, and while the database cannot be reached.
 - All administrators (owners and enabled editors) may manage the links, like the homepage
-  calendar; every save is in the audit log.
+  calendar; every save is in the audit log, with the host each new or changed address points to.
+- Names are matched without regard to case (`/Reflection` forwards like `/reflection`; before
+  the move only the lowercase name did).
 
 ## What is stored
 
@@ -41,11 +43,19 @@ Administrators manage `ihearus.org/<name>` and `ihearus.org/<name>/<link>` in `/
 - Addresses: only `https://`; no user name or password; no IP address, `localhost`, one-label
   name or private top-level name (`.local`, `.internal`, …); no spaces or control characters;
   at most 1,000 characters. Saved in the URL parser's form (a Unicode domain becomes `xn--…`).
-- Loops: an address on the site's own hosts (`ihearus.org`, `www.ihearus.org`, and the host the
-  save came to) is followed through the short links (case, trailing slash, `%` encoding, query
+- Headings and notes: no control characters, and none of the invisible marks that can make text
+  read differently from what it is (direction overrides and isolates, zero-width space,
+  byte-order mark); emoji joiners are allowed.
+- Loops: an address on the site's own hosts (`ihearus.org`, `www.ihearus.org`, the host the
+  save came to, and Vercel's names for the deployment: `VERCEL_URL`, `VERCEL_BRANCH_URL`,
+  `VERCEL_PROJECT_PRODUCTION_URL`) is followed through the short links (case, trailing slash, `%` encoding, query
   and doubled slashes ignored); a chain that comes back is refused, and so is a chain of more
   than 5 short links. Addresses on other sites are not fetched: a loop through another site's
-  own redirect cannot be seen here (the browser stops it).
+  own redirect, or through another name of this site that the deployment does not know, cannot be
+  seen here (the browser stops it after a few hops).
+- A later, stricter rule must come with a check of the stored document: the stored document is
+  checked again on every read, and one that no longer passes makes every link but the built-in
+  `/reflection` answer `503` until it is fixed in the database.
 
 ## What visitors get
 
@@ -58,10 +68,17 @@ Administrators manage `ihearus.org/<name>` and `ihearus.org/<name>/<link>` in `/
 - A page of links is server-rendered HTML with every value escaped, `noindex`, no script, and
   links with `rel="noopener noreferrer"`; the site's headers (CSP, frame ancestors) apply.
 - A name that cannot be a short link (reserved, wrong form, three levels) is `404` without any
-  database read (at the second level: the site's own 404 page). Each instance reads the document at most once every 10 seconds; when the
-  database cannot be reached, it keeps using the last good copy for up to 10 minutes, then
-  `/reflection` still forwards and any other first-level name answers `503` (a second-level name
-  `500`), never a misleading `404`.
+  database read (at the second level: the site's own 404 page). The name is decoded once: `%2F` is never a
+  slash and `%25…` is never decoded twice.
+- Each instance reads the document at most once every 10 seconds. A read that has not answered in
+  2 seconds counts as failed, and after a failure the instance does not ask the database again
+  for 5 seconds, so visitors and scanners never add one query per request to a database in
+  trouble. Meanwhile the last good copy answers for up to 10 minutes; after that `/reflection`
+  still forwards to the built-in address and any other first-level name answers `503` (a
+  second-level name `500`), never a misleading `404`. (So during a long outage, an instance with
+  no copy sends `/reflection` to the built-in address even if an administrator has changed it.)
+- Only `GET` and `HEAD` are answered (`405` otherwise); the old `next.config.mjs` redirect
+  answered every method.
 
 ## Requests
 
@@ -71,14 +88,15 @@ Administrators manage `ihearus.org/<name>` and `ihearus.org/<name>/<link>` in `/
   editor resolved again on every save, the admin rate limit. 409 on a stale version, 428 without
   one, 400 with `field` and `reason` for a refused value. One `admin_activity_log` entry per save
   (`short_links.updated`, entity type `short_link`, the names created, updated, renamed and
-  deleted).
+  deleted, and `<name>.target <host>` or `<old host> -> <new host>` for addresses: the host only,
+  never a path or query).
 
 ## Database (draft 033)
 
 - `db/short-links/033_short_links.sql`, outside `db/migrations` on purpose (like 031 and 032):
   widens `site_settings_value_length` for `short_links_v1` (300,000), adds `short_link` to
-  `admin_activity_log_entity_type_check`, and seeds `/reflection` when the row is absent. Safe to
-  run twice; never overwrites saved links.
+  `admin_activity_log_entity_type_check`, and seeds `/reflection` when the row is absent. One `DO` block, so it applies whole or not at
+  all however it is run. Safe to run twice; never overwrites saved links.
 - `033_short_links.check.sql`: read-only facts before and after (run inside
   `BEGIN READ ONLY … ROLLBACK`).
 - `033_short_links.down.sql`: removes the row (only with

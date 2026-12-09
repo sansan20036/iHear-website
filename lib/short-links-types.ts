@@ -96,9 +96,12 @@ export function builtinShortLinks(): ShortLinksConfig {
 
 const ID = /^[a-z0-9][a-z0-9-]{7,39}$/;
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-// Control characters (other than a newline in a description), lone surrogates and the Unicode
-// noncharacters cannot be stored.
+// Control characters (other than a newline in a description), lone surrogates, the Unicode
+// noncharacters, and the invisible marks that can make text read differently from what it is
+// (direction overrides and isolates, zero-width space, byte-order mark) cannot be stored. The
+// zero-width joiners stay allowed: emoji need them.
 const UNSUPPORTED = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const INVISIBLE = /[​‎‏‪-‮⁦-⁩﻿]/;
 // Top-level names that are not on the public internet.
 const PRIVATE_TLDS = new Set(["localhost", "local", "internal", "intranet", "invalid", "test", "example", "onion", "arpa", "home", "lan", "corp", "localdomain"]);
 
@@ -128,7 +131,7 @@ function text(value: unknown, field: string, max: number, options: { required: b
   const normalized = value.replace(/\r\n?/g, "\n").trim();
   if (options.required && !normalized) throw new ShortLinksValidationError("This field is required.", field, "required");
   if (!options.multiline && normalized.includes("\n")) throw new ShortLinksValidationError("Keep this field on one line.", field, "single_line");
-  if (UNSUPPORTED.test(normalized.replace(/\n/g, " "))) throw new ShortLinksValidationError("Remove unsupported characters.", field, "unsupported");
+  if (UNSUPPORTED.test(normalized.replace(/\n/g, " ")) || INVISIBLE.test(normalized)) throw new ShortLinksValidationError("Remove unsupported characters.", field, "unsupported");
   if (shortLinksCharacterCount(normalized) > max) throw new ShortLinksValidationError(`Use at most ${max} characters.`, field, "too_long");
   return normalized;
 }
@@ -343,14 +346,21 @@ export function parseShortLinksConfig(value: unknown, options: ShortLinksParseOp
   return config;
 }
 
-/** Changes for the audit log by name (first/second), bounded to the column's 80 entries. */
+/**
+ * Changes for the audit log by name (first/second), bounded to the column's 80 entries. Where a
+ * link sends visitors is logged by its host only ("class-a.target example.org", or "old -> new"):
+ * enough to see who pointed a link at which site, without copying a form's own query into the log.
+ */
 export function shortLinksChangedFields(previous: ShortLinksConfig, next: ShortLinksConfig) {
+  const hostOf = (target: string) => {
+    try { return target ? new URL(target).host : ""; } catch { return ""; }
+  };
   const flatten = (config: ShortLinksConfig) => {
-    const items = new Map<string, { name: string; value: string }>();
+    const items = new Map<string, { name: string; value: string; host: string }>();
     for (const item of config.entries) {
       const { links, ...own } = item;
-      items.set(item.id, { name: item.slug, value: JSON.stringify(own) });
-      for (const child of links) items.set(child.id, { name: `${item.slug}/${child.slug}`, value: JSON.stringify(child) });
+      items.set(item.id, { name: item.slug, value: JSON.stringify(own), host: hostOf(item.target) });
+      for (const child of links) items.set(child.id, { name: `${item.slug}/${child.slug}`, value: JSON.stringify(child), host: hostOf(child.target) });
     }
     // The order of the links on a collection page is part of the entry.
     for (const item of config.entries) {
@@ -364,8 +374,13 @@ export function shortLinksChangedFields(previous: ShortLinksConfig, next: ShortL
   const fields: string[] = [];
   for (const [itemId, item] of after) {
     const old = before.get(itemId);
-    if (!old) fields.push(`${item.name}.created`);
-    else if (old.value !== item.value) fields.push(old.name === item.name ? `${item.name}.updated` : `${old.name}>${item.name}.updated`);
+    if (!old) {
+      fields.push(`${item.name}.created`);
+      if (item.host) fields.push(`${item.name}.target ${item.host}`);
+    } else if (old.value !== item.value) {
+      fields.push(old.name === item.name ? `${item.name}.updated` : `${old.name}>${item.name}.updated`);
+      if (old.host !== item.host) fields.push(`${item.name}.target ${old.host || "-"} -> ${item.host || "-"}`);
+    }
   }
   for (const [itemId, item] of before) if (!after.has(itemId)) fields.push(`${item.name}.deleted`);
   return fields.length <= 80 ? fields : [...fields.slice(0, 79), `+${fields.length - 79} more changes`];

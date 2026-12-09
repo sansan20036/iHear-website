@@ -116,6 +116,26 @@ describe.skipIf(!viaDocker && !givenUrl)("short links on PostgreSQL", () => {
     });
   });
 
+  test("033 is all or nothing even outside a transaction: a failure half-way keeps both checks and adds no row", async () => {
+    // An audit row 033's check would refuse makes its second step fail after the first one ran.
+    await sql.begin(async tx => {
+      await tx.unsafe("ALTER TABLE public.admin_activity_log DROP CONSTRAINT admin_activity_log_entity_type_check");
+      await tx`INSERT INTO public.admin_activity_log (id, actor_email, actor_role, action, entity_type, entity_id)
+        VALUES (${randomUUID()}, 'owner@example.test', 'owner', 'legacy.updated', 'legacy', 'legacy')`;
+    });
+    try {
+      await expect(sql.unsafe(up)).rejects.toMatchObject({ code: "23514" });
+      expect((await definitions()).site_settings_value_length).toBe(before.definitions.site_settings_value_length);
+      expect(await row()).toBeUndefined();
+    } finally {
+      await sql.begin(async tx => {
+        await tx`DELETE FROM public.admin_activity_log WHERE entity_type = 'legacy'`;
+        await tx.unsafe(`ALTER TABLE public.admin_activity_log ADD CONSTRAINT admin_activity_log_entity_type_check ${before.definitions.admin_activity_log_entity_type_check}`);
+      });
+    }
+    expect(await definitions()).toEqual(before.definitions);
+  });
+
   test("033 adds one row and widens two checks, touches nothing else, and a rerun changes nothing", async () => {
     await apply(up);
     const seeded = await row();
@@ -154,7 +174,7 @@ describe.skipIf(!viaDocker && !givenUrl)("short links on PostgreSQL", () => {
     const audits = (await sql`SELECT actor_email, actor_role, action, entity_type, entity_id, changed_fields, entity_status, entity_version
       FROM public.admin_activity_log WHERE entity_type = 'short_link'`).map(item => ({ ...item }));
     expect(audits).toEqual([{ actor_email: "owner@example.test", actor_role: "owner", action: "short_links.updated", entity_type: "short_link",
-      entity_id: SHORT_LINKS_KEY, changed_fields: ["class-a.created", "class-a/week-1.created"], entity_status: "published", entity_version: 2 }]);
+      entity_id: SHORT_LINKS_KEY, changed_fields: ["class-a.created", "class-a/week-1.created", "class-a/week-1.target example.org"], entity_status: "published", entity_version: 2 }]);
     // A rerun of 033 never overwrites saved links.
     await apply(up);
     expect((await row()).record_version).toBe(2);

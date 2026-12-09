@@ -54,11 +54,14 @@ const localPath = path.join(process.env.IHEAR_TEST_DATA_DIR || path.join(process
 // when the database cannot be reached.
 export const SHORT_LINKS_CACHE_MS = 10_000;
 export const SHORT_LINKS_STALE_MS = 10 * 60_000;
+export const SHORT_LINKS_READ_TIMEOUT_MS = 2_000;
+export const SHORT_LINKS_RETRY_MS = 5_000;
 const globalForLinks = globalThis as typeof globalThis & {
   ihearShortLinksSql?: ReturnType<typeof postgres>;
   ihearShortLinksQueues?: Map<string, Promise<unknown>>;
   ihearShortLinksCache?: { config: ShortLinksConfig; readAt: number } | null;
   ihearShortLinksReading?: Promise<ShortLinksConfig> | null;
+  ihearShortLinksFailedAt?: number | null;
 };
 
 function sqlClient() {
@@ -137,34 +140,61 @@ export async function readShortLinks(): Promise<ShortLinksRecord> {
   }
 }
 
+/** A read that has not answered in this time counts as failed (a lock, a full pool, a slow network). */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ShortLinksUnavailableError()), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * The document for visitors. Without the database row (the migration not applied yet) the
  * built-in document answers, so /reflection keeps working; when the database cannot be reached,
  * what this instance read in the last SHORT_LINKS_STALE_MS answers, else the error is thrown.
+ *
+ * A read waits at most SHORT_LINKS_READ_TIMEOUT_MS, and after a failure this instance does not ask
+ * the database again for SHORT_LINKS_RETRY_MS: when the database is in trouble, visitors (and
+ * scanners trying /wp-login and the like) must not add one query per request to it.
  */
 export async function readShortLinksForVisitors(now = Date.now()): Promise<ShortLinksConfig> {
   const cached = globalForLinks.ihearShortLinksCache;
   if (cached && now - cached.readAt < SHORT_LINKS_CACHE_MS) return cached.config;
+  const staleCopy = () => (cached && now - cached.readAt < SHORT_LINKS_STALE_MS ? cached.config : null);
+  const failedAt = globalForLinks.ihearShortLinksFailedAt;
+  if (!globalForLinks.ihearShortLinksReading && typeof failedAt === "number" && now - failedAt < SHORT_LINKS_RETRY_MS) {
+    const copy = staleCopy();
+    if (copy) return copy;
+    throw new ShortLinksUnavailableError();
+  }
   if (!globalForLinks.ihearShortLinksReading) {
-    globalForLinks.ihearShortLinksReading = readShortLinks()
+    globalForLinks.ihearShortLinksReading = withTimeout(readShortLinks(), SHORT_LINKS_READ_TIMEOUT_MS)
       .then(record => record.config, error => {
         if (error instanceof ShortLinksNotInstalledError) return builtinShortLinks();
         throw error;
       })
-      .then(config => { globalForLinks.ihearShortLinksCache = { config, readAt: Date.now() }; return config; })
+      .then(
+        config => {
+          globalForLinks.ihearShortLinksCache = { config, readAt: Date.now() };
+          globalForLinks.ihearShortLinksFailedAt = null;
+          return config;
+        },
+        error => { globalForLinks.ihearShortLinksFailedAt = Date.now(); throw error; },
+      )
       .finally(() => { globalForLinks.ihearShortLinksReading = null; });
   }
   try {
     return await globalForLinks.ihearShortLinksReading;
   } catch (error) {
-    if (cached && now - cached.readAt < SHORT_LINKS_STALE_MS) return cached.config;
+    const copy = staleCopy();
+    if (copy) return copy;
     throw error;
   }
 }
 
-/** Forget what this instance read (after a save here, and in tests). */
+/** Forget what this instance read, and any failure it remembers (after a save here, and in tests). */
 export function forgetShortLinksCache() {
   globalForLinks.ihearShortLinksCache = null;
+  globalForLinks.ihearShortLinksFailedAt = null;
 }
 
 function activity(input: UpdateInput, previous: ShortLinksRecord, next: ShortLinksRecord): AdminActivity {
@@ -255,6 +285,7 @@ export async function updateShortLinks(input: UpdateInput): Promise<ShortLinksRe
     });
     // This instance answers visitors with the saved document at once; others within SHORT_LINKS_CACHE_MS.
     globalForLinks.ihearShortLinksCache = { config: saved.config, readAt: Date.now() };
+    globalForLinks.ihearShortLinksFailedAt = null;
     return saved;
   } catch (error) {
     if (error instanceof ShortLinksConflictError || error instanceof ShortLinksValidationError || error instanceof ShortLinksUnavailableError) throw error;

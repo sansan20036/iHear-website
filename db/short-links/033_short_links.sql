@@ -16,29 +16,37 @@
 -- Safe to run twice: the two constraints are replaced by the same definitions and the row is only
 -- added when absent (a saved document is never overwritten and its version never incremented).
 
--- 1. Room for the document: the same limits as 027 for every other key, plus short_links_v1.
---    (lib/short-links-types.ts SHORT_LINKS_MAX_DOCUMENT_CHARACTERS = 300,000.)
-ALTER TABLE public.site_settings DROP CONSTRAINT IF EXISTS site_settings_value_length;
-ALTER TABLE public.site_settings ADD CONSTRAINT site_settings_value_length CHECK (
-  char_length(value) BETWEEN 1 AND CASE
-    WHEN key = 'academy_content_v2' THEN 60000
-    WHEN key = 'academy_pricing_v1' THEN 8000
-    WHEN key = 'home_calendar_v1' THEN 400000
-    WHEN key = 'short_links_v1' THEN 300000
-    ELSE 500
-  END
-);
-
--- 2. The audit log may name the short links: 028's list plus 'short_link'.
-ALTER TABLE public.admin_activity_log DROP CONSTRAINT IF EXISTS admin_activity_log_entity_type_check;
-ALTER TABLE public.admin_activity_log ADD CONSTRAINT admin_activity_log_entity_type_check
-  CHECK (entity_type IN ('team', 'impact', 'admin', 'resource', 'academy', 'calendar', 'classroom', 'short_link'));
-
--- 3. The first document: /reflection, exactly the redirect next.config.mjs had (2026-12-09), so
---    nobody using it notices the move. The guard also keeps the settings statement trigger from
---    firing on a rerun.
-DO $short_links_seed$
+-- One DO block, so the file is a single statement: it applies whole or not at all, however it is
+-- run (psql -f with or without --single-transaction, inside or outside a transaction). A failure
+-- half-way can never leave a check dropped.
+DO $short_links_up$
 BEGIN
+  -- Changing a check locks its table. Wait at most 5 seconds for that lock: if a long transaction
+  -- holds site_settings, this file stops (nothing applied; run it again later) instead of
+  -- queueing, which would make every page read of site_settings wait behind it.
+  PERFORM set_config('lock_timeout', '5s', true);
+
+  -- 1. Room for the document: the same limits as 027 for every other key, plus short_links_v1.
+  --    (lib/short-links-types.ts SHORT_LINKS_MAX_DOCUMENT_CHARACTERS = 300,000.)
+  ALTER TABLE public.site_settings DROP CONSTRAINT IF EXISTS site_settings_value_length;
+  ALTER TABLE public.site_settings ADD CONSTRAINT site_settings_value_length CHECK (
+    char_length(value) BETWEEN 1 AND CASE
+      WHEN key = 'academy_content_v2' THEN 60000
+      WHEN key = 'academy_pricing_v1' THEN 8000
+      WHEN key = 'home_calendar_v1' THEN 400000
+      WHEN key = 'short_links_v1' THEN 300000
+      ELSE 500
+    END
+  );
+
+  -- 2. The audit log may name the short links: 028's list plus 'short_link'.
+  ALTER TABLE public.admin_activity_log DROP CONSTRAINT IF EXISTS admin_activity_log_entity_type_check;
+  ALTER TABLE public.admin_activity_log ADD CONSTRAINT admin_activity_log_entity_type_check
+    CHECK (entity_type IN ('team', 'impact', 'admin', 'resource', 'academy', 'calendar', 'classroom', 'short_link'));
+
+  -- 3. The first document: /reflection, exactly the redirect next.config.mjs had (2026-12-09), so
+  --    nobody using it notices the move. The guard also keeps the settings statement trigger from
+  --    firing on a rerun.
   IF NOT EXISTS (SELECT 1 FROM public.site_settings WHERE key = 'short_links_v1') THEN
     INSERT INTO public.site_settings (key, value, record_version, updated_by)
     VALUES (
@@ -50,4 +58,4 @@ BEGIN
     ON CONFLICT (key) DO NOTHING;
   END IF;
 END;
-$short_links_seed$;
+$short_links_up$;

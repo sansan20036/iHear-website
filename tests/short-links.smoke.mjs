@@ -172,6 +172,11 @@ try {
       else expect(await response.text()).toContain('Page not found');
     }
     expect((await visit('/class-a/week-1?from=line')).headers.get('location')).toBe('https://example.org/hw1?from=line');
+    // An encoded name is decoded once, as the loop check does: never twice, and %2F is never a slash.
+    for (const pathname of ['/%2573ignup', '/signup%2F', '/signup%2Fx', '/class-a%2Fweek-1', '/class-a/%2577eek-1', '/class-a/week-1%2F']) {
+      const response = await visit(pathname);
+      expect([pathname, response.status, response.headers.get('location')]).toEqual([pathname, 404, null]);
+    }
   });
 
   const visitorContext = await context();

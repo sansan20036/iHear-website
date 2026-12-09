@@ -4,7 +4,6 @@
 // is missing from it fails here.
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { PUBLIC_PAGES } from "../lib/public-page";

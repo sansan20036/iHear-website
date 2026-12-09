@@ -101,8 +101,7 @@ export async function POST(request: Request) {
         || fields.expectedVersion < 1 || fields.expectedVersion > SHORT_LINKS_MAX_RECORD_VERSION) {
         throw new ShortLinksValidationError("Reload the page before saving.", "expectedVersion");
       }
-      // The host this request came to also counts as the site's own when looking for loops.
-      const siteHosts = [new URL(request.url).host];
+      const siteHosts = requestSiteHosts(request);
       const record = await updateShortLinks({
         config: parseShortLinksConfig(fields.config, { forSave: true, siteHosts }), expectedVersion: fields.expectedVersion,
         updatedBy: access.principal.email, updatedByRole: access.principal.role, siteHosts,
@@ -110,6 +109,16 @@ export async function POST(request: Request) {
       return respond(academyJson({ ok: true, ...adminView(record) }));
     } catch (error) { return respond(apiError(error)); }
   } catch (error) { return apiError(error); }
+}
+
+/**
+ * Every host name this deployment answers on counts as the site's own when looking for loops: the
+ * host the save came to, and the names Vercel gives the deployment (its own address, its branch
+ * address, the project's production address), besides ihearus.org and www.ihearus.org.
+ */
+function requestSiteHosts(request: Request) {
+  const names = [new URL(request.url).host, process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL];
+  return [...new Set(names.filter((name): name is string => typeof name === "string" && name.trim() !== "").map(name => name.trim().toLowerCase()))];
 }
 
 function methodNotAllowed() {

@@ -25,7 +25,7 @@ body:has(.admin-app) > :is(.site-theme-trigger,.ihear-layout-trigger,.ihear-inli
 /* Only the menu scrolls when the window is too short, so the brand above it and the language switch,
    account, public-site link and Sign out below it always stay on screen. The small padding keeps
    keyboard focus rings from being clipped at the scroll edges. */
-.admin-sidebar nav { display:grid; align-content:start; gap:5px; flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; margin:-2px -4px; padding:2px 4px; }
+.admin-sidebar nav { display:grid; align-content:start; gap:4px; flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; margin:-2px -4px; padding:2px 4px; }
 .admin-sidebar nav button,.admin-sidebar-link { width:100%; min-height:46px; border:0; background:transparent; border-radius:11px; text-align:left; padding:0 13px; display:flex; align-items:center; gap:12px; color:var(--admin-ink); font:inherit; font-weight:700; cursor:pointer; }
 .admin-sidebar nav button:hover,.admin-sidebar nav button.active { background:#eef2ff; color:var(--admin-blue); }
 .admin-sidebar button:disabled { opacity:.55; cursor:not-allowed; }

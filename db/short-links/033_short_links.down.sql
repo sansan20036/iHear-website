@@ -17,6 +17,8 @@ DECLARE
   saved_version INTEGER;
   audit_rows BIGINT;
 BEGIN
+  -- As in 033: wait at most 5 seconds for the tables' locks, never queue page reads behind this.
+  PERFORM set_config('lock_timeout', '5s', true);
   SELECT record_version INTO saved_version FROM public.site_settings WHERE key = 'short_links_v1';
   IF saved_version > 1 AND coalesce(current_setting('ihear.short_links_down_confirmed', true), '') <> 'yes' THEN
     RAISE EXCEPTION 'short_links_v1 holds links saved by an administrator (version %): save the row first, then SET ihear.short_links_down_confirmed = ''yes''', saved_version;

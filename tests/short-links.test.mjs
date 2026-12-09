@@ -136,6 +136,12 @@ describe("short links model", () => {
     expect(reason({ ...config(), extra: true })).toBe("config:invalid_request");
     expect(reason(config([entry({ title: "a\nb" })]))).toBe("entries.0.title:single_line");
     expect(reason(config([entry({ mode: "collection", title: "T", description: "line 1\nline 2" })]))).toBe("ok");
+    // Invisible marks that make text read differently from what it is are refused; emoji joiners are not.
+    for (const mark of ["‮", "⁦", "⁩", "​", "‏", "﻿"]) {
+      expect(reason(config([entry({ title: `Week${mark}1` })])), mark.codePointAt(0).toString(16)).toBe("entries.0.title:unsupported");
+      expect(reason(config([entry({ mode: "collection", title: "T", target: "", links: [child({ description: `a${mark}b` })] })]))).toBe("entries.0.links.0.description:unsupported");
+    }
+    expect(reason(config([entry({ title: "Family 👨‍👩‍👧 week" })]))).toBe("ok");
   });
 
   test("limits: entries, links per entry, links in all, document size", () => {
@@ -231,7 +237,11 @@ describe("short links: resolution and audit", () => {
       entry({ slug: "c" }),
     ]));
     // The entry was renamed and its links reordered; link x changed; link y moved with its entry only.
-    expect(shortLinksChangedFields(before, after).sort()).toEqual(["a/x>a2/x.updated", "a>a2.updated", "b.deleted", "c.created"].sort());
+    // A new link names its host; a changed address names the old and the new host (never the path or query).
+    expect(shortLinksChangedFields(before, after).sort()).toEqual(["a/x>a2/x.updated", "a>a2.updated", "b.deleted", "c.created", "c.target example.org"].sort());
+    const moved = parseShortLinksConfig(config([{ ...a, target: "https://forms.example.net/x?token=secret", links: [a.links[0], { ...a.links[1], target: "https://other.example.com/y" }] }, b]));
+    expect(shortLinksChangedFields(before, moved)).toEqual(["a.updated", "a.target example.org -> forms.example.net", "a/y.updated", "a/y.target example.org -> other.example.com"]);
+    expect(shortLinksChangedFields(before, moved).join(" ")).not.toContain("secret");
   });
 });
 
@@ -422,6 +432,20 @@ describe("short links API", async () => {
     expect(store.updateShortLinks).not.toHaveBeenCalled();
   });
 
+  test("the names Vercel gives this deployment count as the site's own when looking for loops", async () => {
+    vi.stubEnv("VERCEL_URL", "ihear-abc123.vercel.app");
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "ihear-site.vercel.app");
+    try {
+      const ping = [entry({ slug: "a", target: "https://ihear-abc123.vercel.app/b" }), entry({ slug: "b", target: "https://ihearus.org/a" })];
+      expect(await json(await route.POST(post(body(ping))))).toMatchObject({ status: 400, body: { reason: "loop" } });
+      const pong = [entry({ slug: "a", target: "https://IHEAR-SITE.vercel.app/b/" }), entry({ slug: "b", target: "https://www.ihearus.org/a" })];
+      expect(await json(await route.POST(post(body(pong))))).toMatchObject({ status: 400, body: { reason: "loop" } });
+      expect(store.updateShortLinks).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("a version conflict answers 409; a database without the row 503 with its own code", async () => {
     vi.mocked(store.updateShortLinks).mockRejectedValue(new store.ShortLinksConflictError());
     expect(await json(await route.POST(post()))).toMatchObject({ status: 409, body: { code: "SHORT_LINKS_VERSION_CONFLICT" } });
@@ -473,7 +497,7 @@ describe("short links local store", () => {
     expect(await save([reflection], 2)).toMatchObject({ recordVersion: 3 });
     const stored = JSON.parse(await readFile(path.join(directory, "short-links.json"), "utf8"));
     expect(stored.activity.map(item => [item.action, item.entityType, item.entityId, item.changedFields])).toEqual([
-      ["short_links.updated", "short_link", "short_links_v1", ["class-a.created"]],
+      ["short_links.updated", "short_link", "short_links_v1", ["class-a.created", "class-a.target example.org"]],
       ["short_links.updated", "short_link", "short_links_v1", ["class-a.deleted"]],
     ]);
   });
@@ -503,6 +527,37 @@ describe("short links local store", () => {
     expect((await store.readShortLinksForVisitors(later)).entries.map(item => item.slug)).toEqual(["fresh"]);
     await expect(store.readShortLinksForVisitors(Date.now() + store.SHORT_LINKS_STALE_MS + 1000)).rejects.toBeInstanceOf(store.ShortLinksUnavailableError);
     await expect(store.readShortLinks()).rejects.toBeInstanceOf(store.ShortLinksUnavailableError);
+  });
+
+  test("visitors: a read that hangs gives up after the time limit, and a failure is not retried at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let reads = 0;
+    try {
+      vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+      vi.doMock("node:fs/promises", async original => ({ ...await original(), readFile: vi.fn(() => { reads += 1; return new Promise(() => {}); }) }));
+      vi.resetModules();
+      const hanging = await import("../lib/short-links-store");
+      hanging.forgetShortLinksCache();
+      const first = expect(hanging.readShortLinksForVisitors()).rejects.toBeInstanceOf(hanging.ShortLinksUnavailableError);
+      await vi.advanceTimersByTimeAsync(hanging.SHORT_LINKS_READ_TIMEOUT_MS);
+      await first;
+      expect(reads).toBe(1);
+      // Within the pause after a failure: answered at once, without asking again.
+      vi.setSystemTime(Date.now() + hanging.SHORT_LINKS_RETRY_MS - 1000);
+      await expect(hanging.readShortLinksForVisitors()).rejects.toBeInstanceOf(hanging.ShortLinksUnavailableError);
+      expect(reads).toBe(1);
+      // After the pause, one new read.
+      vi.setSystemTime(Date.now() + 2000);
+      const second = expect(hanging.readShortLinksForVisitors()).rejects.toBeInstanceOf(hanging.ShortLinksUnavailableError);
+      expect(reads).toBe(2);
+      await vi.advanceTimersByTimeAsync(hanging.SHORT_LINKS_READ_TIMEOUT_MS);
+      await second;
+      hanging.forgetShortLinksCache();
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+      vi.useRealTimers();
+    }
   });
 
   test("a hosted deployment without a database reports unavailable, never an empty document", async () => {
