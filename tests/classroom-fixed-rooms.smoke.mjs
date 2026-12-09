@@ -677,6 +677,38 @@ try {
       await expect(phone.locator('[data-tool="whiteboard"]')).toHaveCount(0);
       await noTutorWord(phone);
       await shot(phone, 'r9-tutor-link-phone');
+      // 2026-12-09 (real Zoom, the sitting of 12/09: a phone saw nothing of a Zoom whiteboard a computer
+      // had opened, and no word about it). The phone hears of that board (played here) and says so; the
+      // room's own board waits, its button saying why, and both come back when that board closes.
+      // The room's board is open (Eve opened it); a page that comes in later shows it once its person
+      // presses (as before this change), so the phone presses first, and puts it away again at the end
+      // on its own screen only, so the checks after this one see the phone as they did before.
+      const phoneBoard = phone.locator('[data-room-board-toggle]');
+      report.phoneBoardOnEntry = await phoneBoard.getAttribute('aria-label');
+      console.log(`R9 the phone's room-board button on entry: ${report.phoneBoardOnEntry}`);
+      await phoneBoard.click();
+      await expect(phone.locator('[data-room-board-stage]')).toHaveCount(1);
+      const phonePanel = phone.locator('details.classroom-room-simulator');
+      const phonePlay = async name => {
+        if (!(await phonePanel.evaluate(element => element.open))) await phonePanel.locator('summary').click();
+        await phonePanel.getByRole('button', { name, exact: true }).click();
+        await phonePanel.locator('summary').click();
+      };
+      await phonePlay('有人開了這台裝置看不到的 Zoom 白板');
+      const unseen = phone.locator('[data-board-unseen]');
+      await expect(unseen).toHaveText('有人開了 Zoom 白板，但這台裝置看不到 Zoom 白板（例如手機）。要看白板，請改用電腦，或請開白板的人改用「分享畫面」。');
+      await expect(phone.locator('[data-room-board-toggle]')).toBeDisabled();
+      await expect(phone.locator('[data-room-board-toggle]')).toHaveAttribute('aria-label', 'Zoom 白板開著時，這個白板先收起');
+      await expect(phone.locator('[data-room-board-stage]')).toHaveCount(0);
+      await noTutorWord(phone);
+      await unseen.scrollIntoViewIfNeeded();
+      await shot(phone, 'r9-phone-zoom-board-unseen');
+      await phonePlay('那個 Zoom 白板已關閉');
+      await expect(unseen).toHaveCount(0);
+      await expect(phoneBoard).toBeEnabled();
+      await expect(phone.locator('[data-room-board-stage]')).toHaveCount(1);
+      await phone.locator('[data-room-board-hide-here]').click();
+      await expect(phone.locator('[data-room-board-stage]')).toHaveCount(0);
       // 2026-12-06 (the user: 「先在本機做前兩項」; a teacher's tutors had a grey share item and no reason):
       // a phone's share item stays off and says why beneath its name, and the lesson's information says
       // which device and browser the page sees and that it cannot share.

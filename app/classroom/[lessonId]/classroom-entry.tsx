@@ -323,6 +323,10 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // zoom and the stage alone full screen.
   const tabClaim = useRef<TabClaim | null>(null);
   const [elsewhere, setElsewhere] = useState(0);
+  // 2026-12-09 (real Zoom: a phone saw nothing of a Zoom whiteboard a computer had opened, and no word
+  // about it): someone else presents Zoom's whiteboard and this page cannot show it (the adapter's
+  // "board-unseen"). The page says so, and the room's own board waits, as it does beside Zoom's board.
+  const [boardUnseen, setBoardUnseen] = useState(false);
   const [shareZoom, setShareZoom] = useState(1);
   const stageBox = useRef<HTMLElement | null>(null);
   const [stageFull, setStageFull] = useState(false);
@@ -650,6 +654,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
         setSpeaking(event.ids);
       } else if (event.type === "duplicate") {
         setElsewhere(event.count);
+      } else if (event.type === "board-unseen") {
+        setBoardUnseen(event.open);
       } else if (event.type === "tools") {
         setTools({ share: event.share, whiteboard: event.whiteboard });
       } else if (event.type === "cloud-recording") {
@@ -700,6 +706,7 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
       setHandNotices([]);
       handsBefore.current = [];
       setElsewhere(0);
+      setBoardUnseen(false);
       setRejoinOffer(null);
     };
   }, [phase, joined, report]);
@@ -1354,7 +1361,11 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
   // on a computer: a phone can watch Zoom's board but not draw on it (the user's test, 2026-11-28).
   const roomHost = equalTools && joined.roomHost;
   const zoomBoardOpen = media.whiteboard !== "none";
-  const boardOnStage = roomBoard && roomBoardShown && !zoomBoardOpen;
+  // 2026-12-09: or open on someone else's page while this one cannot show it. In the real-Zoom sitting
+  // of 12/09 a phone (emulated) showed nothing at all of a computer's Zoom board, so "a phone can watch"
+  // above does not hold there. The room's own board waits all the same, and its button says why.
+  const zoomBoardAnywhere = zoomBoardOpen || boardUnseen;
+  const boardOnStage = roomBoard && roomBoardShown && !zoomBoardAnywhere;
   const boardTools = (!roomBoard || (roomHost && device === "desktop")) && (isTutor || (equalTools && (tools.whiteboard === true || media.whiteboard === "presenting"))) && !!adapter.current?.setWhiteboard && (zoom || !!simulator);
   // Someone else shares in Zoom (D-14: one at a time), or, with the turn, it is someone else's or
   // offered to someone else (the server's word): either keeps this page from sharing.
@@ -1587,6 +1598,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
           {recordProblem && <p className="classroom-room-problem" role="alert" data-record-problem>{recordProblem}</p>}
           {handProblem && <p className="classroom-room-problem" role="alert">{text.handFailed}</p>}
           {elsewhere > 0 && <p className="classroom-room-problem" role="alert" data-elsewhere={elsewhere}>{text.elsewhere}</p>}
+          {/* 2026-12-09: not beside the "could not show it" notice of a board this page tried to show. */}
+          {boardUnseen && toolProblem !== "boardView" && <p className="classroom-room-problem" role="status" data-board-unseen>{joined.fixedRoom ? v.boardUnseenAny : v.boardUnseen}</p>}
           {isTutor && recording?.status === "FAILED" && <p className="classroom-room-problem" role="alert">{text.failedRecording}</p>}
           {isTutor && hostProblem === "unstable" && <p className="classroom-room-problem" role="status">{text.unstable}</p>}
           {isTutor && hostProblem === "signedOut" && <p className="classroom-room-problem" role="alert">{text.signedOut} <a href={signInUrl}>{text.signIn}</a></p>}
@@ -1879,8 +1892,8 @@ export default function ClassroomEntry({ lessonId, synthetic, joinKey: givenKey,
               })}
               {roomBoard && toolButton({
                 // 2026-11-29: where the room records, opening it says this board is not in the recording.
-                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: zoomBoardOpen ? v.roomBoardWhileZoom : boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : roomRecords ? v.roomBoardOpenAllUnrecorded : v.roomBoardOpenAll,
-                pressed: boardOnStage, disabled: zoomBoardOpen, marks: { "data-room-board-toggle": "" }, onClick: pressBoard,
+                tool: "room-board", icon: "whiteboard", label: v.whiteboardShort, name: zoomBoardAnywhere ? v.roomBoardWhileZoom : boardOnStage ? v.roomBoardCloseAll : roomBoardOpen ? v.roomBoardShow : roomRecords ? v.roomBoardOpenAllUnrecorded : v.roomBoardOpenAll,
+                pressed: boardOnStage, disabled: zoomBoardAnywhere, marks: { "data-room-board-toggle": "" }, onClick: pressBoard,
               })}
               {boardTools && toolButton({
                 // Beside the room's own board (a fixed room's tutor-link participant) it says "Zoom".

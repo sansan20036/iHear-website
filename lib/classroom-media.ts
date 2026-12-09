@@ -17,7 +17,7 @@ import type ZoomVideo from "@zoom/videosdk";
 import type { VideoPlayer } from "@zoom/videosdk";
 import { zoomRenderChoice, zoomTileCanvasChoice } from "./classroom-zoom-render";
 
-import { chatNameOf, chatTextOf, handCommand, isRoomNewsCommand, parseHandCommand, ROOM_NEWS_COMMAND, type ChatFrom, type ChatLine, type RaisedHand } from "./classroom-chat";
+import { chatNameOf, chatTextOf, handCommand, isRoomNewsCommand, parseHandCommand, parseZoomBoardCommand, ROOM_NEWS_COMMAND, zoomBoardCommand, type ChatFrom, type ChatLine, type RaisedHand } from "./classroom-chat";
 import { shownNameIsSafe } from "./classroom-display-names";
 
 export const MEDIA_PROVIDERS = ["synthetic", "zoom-video-sdk", "tencent-lcic"] as const;
@@ -56,6 +56,11 @@ export type MediaEvent =
   // page could not show ("view"): told, never swallowed, with Zoom's numeric error code when there is
   // one (8000–8006 for the whiteboard). Nothing else of Zoom's answer is kept (2026-11-18).
   | { type: "whiteboard"; state: "none" | "presenting" | "viewing"; problem?: "start" | "view"; code?: number | null; at: number }
+  // 2026-12-09 (real Zoom: a phone saw nothing of a Zoom whiteboard a computer had opened, and no word
+  // about it): someone else's page says on the command channel that it presents Zoom's whiteboard, and
+  // this page has not shown it after a short wait (open: true); false when that board closes, its
+  // presenter leaves, or this page shows it after all.
+  | { type: "board-unseen"; open: boolean; at: number }
   // D-14 (2026-11-21), fixed rooms only (MediaJoin.equalTools): what this page's person may start
   // now by the vendor's own answer, told when it changes. Sharing a screen, and opening the
   // whiteboard; null: not known (not connected yet, or the vendor gave no answer).
@@ -209,6 +214,9 @@ export type SyntheticScenario =
   | "remote-speaks" | "group-joins" | "group-leaves"
   // 2026-11-19: this page's person in the room from another page or device too, and that ending.
   | "self-elsewhere" | "self-elsewhere-ends"
+  // 2026-12-09: someone else presents Zoom's whiteboard and this device cannot show it (a phone), and
+  // that board closing.
+  | "remote-board-unseen" | "remote-board-unseen-ends"
   // 2026-11-20: the browser will not play the room's sound yet (cleared by "devices-restored").
   | "sound-blocked"
   // D-14 (2026-11-21), fixed rooms: the two answers Zoom may give an ordinary participant who asks
@@ -222,7 +230,7 @@ export const SYNTHETIC_SCENARIOS: readonly SyntheticScenario[] = [
   "remote-chat", "remote-raises-hand", "remote-lowers-hand",
   "remote-shares-screen", "remote-stops-sharing", "remote-opens-whiteboard", "remote-closes-whiteboard",
   "remote-speaks", "group-joins", "group-leaves",
-  "self-elsewhere", "self-elsewhere-ends", "sound-blocked",
+  "self-elsewhere", "self-elsewhere-ends", "remote-board-unseen", "remote-board-unseen-ends", "sound-blocked",
   "board-for-everyone", "board-host-only",
 ];
 // Played only in a fixed room's test classroom; any other room has nothing they would change.
@@ -244,6 +252,13 @@ const RESYNC_RETRY_MS = 2_000;
 // for the first change after a quiet while, so once a second is enough, and the others' requests
 // stay about as many as before.
 const NUDGE_GAP_MS = 1_000;
+// 2026-12-09, Zoom's whiteboard on the command channel: how long a page that heard "it is open" waits
+// for Zoom to show it here before saying this device cannot (a computer shows it within a few
+// seconds); how often the presenting page says it again while the board stays open; and how long a
+// page keeps the word without hearing it again (a closing word lost while this page was offline).
+export const BOARD_SEEN_WAIT_MS = 6_000;
+export const BOARD_WORD_EVERY_MS = 30_000;
+export const BOARD_WORD_LASTS_MS = 75_000;
 
 // Classroom 2.0 (2026-11-12): one tile per person inside the videos container, the way Zoom's own
 // documentation places a video (a video-player inside a tile inside the video-player-container).
@@ -329,6 +344,8 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
   private zoomHost = false;
   private boardForEveryone = false;
   private toolsKey = "null|null";
+  // 2026-12-09: the played "someone presents Zoom's whiteboard and this device cannot show it".
+  private boardUnseen = false;
 
   constructor(options: SyntheticOptions = {}) {
     this.connectDelayMs = options.connectDelayMs ?? 300;
@@ -567,6 +584,12 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
       case "self-elsewhere-ends":
         this.emit({ type: "duplicate", count: 0, at: this.now() });
         break;
+      case "remote-board-unseen":
+        if (this.connection === "connected" && this.board === "none") this.setBoardUnseen(true);
+        break;
+      case "remote-board-unseen-ends":
+        this.setBoardUnseen(false);
+        break;
       case "remote-stops-sharing":
         if (this.sharing === "receiving") this.setShare("none");
         break;
@@ -679,12 +702,21 @@ export class SyntheticMediaAdapter implements ClassroomMediaAdapter {
     this.board = state;
     this.reportTools();
     this.emit({ type: "whiteboard", state, at: this.now() });
+    // A board shown here (or this page's own) is no longer one it cannot show.
+    if (state !== "none") this.setBoardUnseen(false);
+  }
+
+  private setBoardUnseen(open: boolean) {
+    if (this.boardUnseen === open) return;
+    this.boardUnseen = open;
+    this.emit({ type: "board-unseen", open, at: this.now() });
   }
 
   // Leaving or failing ends the played share, whiteboard and voices.
   private endPlayed() {
     this.setShare("none");
     this.setBoard("none");
+    this.setBoardUnseen(false);
     this.setSpeaking([]);
   }
 
@@ -727,7 +759,8 @@ export type ZoomStream = {
   attachVideo(userId: number, quality: number, element?: VideoPlayer): Promise<unknown>; detachVideo(userId: number): Promise<unknown>;
   // Materials: the tutor shares a screen, window or tab; the other side sees it in a container of its own.
   isStartShareScreenWithVideoElement(): boolean;
-  startShareScreen(target: HTMLCanvasElement | HTMLVideoElement): Promise<unknown>;
+  // Video SDK 2.6.0's ScreenShareOption, as far as this page uses it.
+  startShareScreen(target: HTMLCanvasElement | HTMLVideoElement, options?: { hideShareAudioOption?: boolean }): Promise<unknown>;
   stopShareScreen(): Promise<unknown>;
   getActiveShareUserId(): number;
   attachShareView(userId: number): Promise<unknown>;
@@ -1003,6 +1036,15 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
   private boardViews = 0;
   private boardStarting = 0;
   private readonly resyncRetryMs: number;
+  // 2026-12-09, Zoom's whiteboard on the command channel (zoomBoardCommand): who says they present one
+  // now (null: nobody), whether the page was told this page cannot show it, the wait before that is
+  // said, the time the word lasts without being said again, and this page's own repeat while it
+  // presents one.
+  private boardWordFrom: number | null = null;
+  private boardUnseen = false;
+  private boardSeenWait: ReturnType<typeof setTimeout> | null = null;
+  private boardWordExpiry: ReturnType<typeof setTimeout> | null = null;
+  private boardWordRepeat: ReturnType<typeof setInterval> | null = null;
   // The look at whose camera is on, a moment after Zoom's list of people changed (checkVideos), and
   // how many other pages or devices this page's person is in the room from as well.
   private videosTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1152,6 +1194,8 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
         this.reportRemote();
         this.scheduleVideoCheck();
         if (this.handUp) void this.sendCommand(handCommand(true));
+        // 2026-12-09: someone new also hears that this page presents Zoom's whiteboard.
+        if (this.board === "presenting") void this.sendCommand(zoomBoardCommand(true));
       });
       listen("user-updated", () => {
         this.reportRemote();
@@ -1163,6 +1207,7 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
       listen("user-removed", (payload) => {
         this.reportRemote();
         this.dropHands(payload);
+        this.dropBoardWord(payload);
         this.scheduleVideoCheck();
       });
       // Who is talking, loudest first (Zoom's ActiveSpeaker list), for the ring around their tile.
@@ -1327,6 +1372,8 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
     this.setShare("none");
     this.viewedPresenter = null;
     this.setBoard("none");
+    // 2026-12-09: another page's word about Zoom's whiteboard belongs to the session that ended.
+    this.forgetBoardWord();
     // Hands belong to the session that ended (Zoom gives new user ids on joining again). Chat lines
     // already on the page stay there; only the ids Zoom gave this session are forgotten.
     this.handUp = false;
@@ -1614,7 +1661,14 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
     stage.ownShare.replaceChildren(target);
     stage.ownShare.hidden = false;
     try {
-      await stream.startShareScreen(target);
+      // The picture only, never its sound (real Zoom, the sitting of 2026-12-09): Zoom asks the browser
+      // for the shared tab's sound unless told not to, Chrome ticks "share tab audio" by default, and
+      // with that sound on Zoom stops the sharer's microphone (isSupportMicrophoneAndShareAudio-
+      // Simultaneously was false): the others no longer heard the tutor, and pressing the microphone
+      // failed until the share ended; a share without sound kept the microphone on in the same sitting.
+      // hideShareAudioOption makes Zoom ask the browser for no sound at all (getDisplayMedia audio:
+      // false in SDK 2.6.0). The option itself is still to be tried in real Zoom.
+      await stream.startShareScreen(target, { hideShareAudioOption: true });
     } catch {
       // Includes the browser's picker being cancelled.
       this.endOwnShare();
@@ -1821,6 +1875,12 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
     // Round 18n: another page says the room channel has news (this page's own is not news to it).
     if (isRoomNewsCommand(payload?.text)) {
       if (typeof payload?.senderId === "number" && payload.senderId !== this.client?.getCurrentUserInfo()?.userId) this.emit({ type: "room-news", at: this.now() });
+      return;
+    }
+    // 2026-12-09: another page says it presents Zoom's whiteboard, or that it closed it.
+    const boardWord = parseZoomBoardCommand(payload?.text);
+    if (boardWord !== null) {
+      this.hearBoardWord(payload?.senderId, boardWord);
       return;
     }
     const command = parseHandCommand(payload?.text);
@@ -2397,9 +2457,67 @@ export class ZoomVideoSdkMediaAdapter implements ClassroomMediaAdapter {
 
   private setBoard(state: "none" | "presenting" | "viewing") {
     if (this.board === state) return;
+    const was = this.board;
     this.board = state;
     this.reportTools();
     this.emit({ type: "whiteboard", state, at: this.now() });
+    // 2026-12-09: a page that presents Zoom's whiteboard says so to the others (a phone hears of it no
+    // other way), again now and then while it stays open, and says when it closes.
+    if (state === "presenting") {
+      void this.sendCommand(zoomBoardCommand(true));
+      if (this.boardWordRepeat) clearInterval(this.boardWordRepeat);
+      this.boardWordRepeat = setInterval(() => {
+        if (this.board === "presenting") void this.sendCommand(zoomBoardCommand(true));
+      }, BOARD_WORD_EVERY_MS);
+    } else if (was === "presenting") {
+      if (this.boardWordRepeat) { clearInterval(this.boardWordRepeat); this.boardWordRepeat = null; }
+      void this.sendCommand(zoomBoardCommand(false));
+    }
+    // A board shown here (or this page's own) is no longer one this page cannot show.
+    if (state !== "none") this.tellBoardUnseen(false);
+  }
+
+  // 2026-12-09: the word of another page that presents Zoom's whiteboard (true) or closed it (false).
+  // Where Zoom can show that board (a computer), it does so by itself within seconds; a page that still
+  // shows none after BOARD_SEEN_WAIT_MS tells its person it cannot (a phone: Zoom has no whiteboard
+  // there and says nothing of it). The word lasts BOARD_WORD_LASTS_MS unless it is said again.
+  private hearBoardWord(sender: unknown, open: boolean) {
+    if (typeof sender !== "number" || sender === this.client?.getCurrentUserInfo()?.userId) return;
+    if (!open) {
+      if (this.boardWordFrom === sender) this.forgetBoardWord();
+      return;
+    }
+    this.boardWordFrom = sender;
+    if (this.boardWordExpiry) clearTimeout(this.boardWordExpiry);
+    this.boardWordExpiry = setTimeout(() => { this.boardWordExpiry = null; this.forgetBoardWord(); }, BOARD_WORD_LASTS_MS);
+    if (!this.boardUnseen && !this.boardSeenWait) {
+      this.boardSeenWait = setTimeout(() => { this.boardSeenWait = null; this.checkBoardSeen(); }, BOARD_SEEN_WAIT_MS);
+    }
+  }
+
+  // Shown, being opened, or this page's own: not unseen.
+  private checkBoardSeen() {
+    if (this.boardWordFrom === null) return;
+    this.tellBoardUnseen(this.board === "none" && this.viewedPresenter === null && this.boardStarting === 0);
+  }
+
+  // The presenter left the session: their board went with them.
+  private dropBoardWord(payload: unknown) {
+    const gone = (Array.isArray(payload) ? payload : [payload]).map(user => (user as { userId?: unknown } | null)?.userId);
+    if (this.boardWordFrom !== null && gone.includes(this.boardWordFrom)) this.forgetBoardWord();
+  }
+
+  private forgetBoardWord() {
+    this.boardWordFrom = null;
+    if (this.boardSeenWait) { clearTimeout(this.boardSeenWait); this.boardSeenWait = null; }
+    if (this.boardWordExpiry) { clearTimeout(this.boardWordExpiry); this.boardWordExpiry = null; }
+    this.tellBoardUnseen(false);
+  }
+
+  private tellBoardUnseen(open: boolean) {
+    if (this.boardUnseen === open) return;
+    this.boardUnseen = open;
+    this.emit({ type: "board-unseen", open, at: this.now() });
   }
 
   private emit(event: MediaEvent) {
