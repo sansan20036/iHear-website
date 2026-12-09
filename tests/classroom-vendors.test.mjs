@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CLASSROOM_CAPABILITIES, classroomBrowserOf, classroomDeviceOf, deviceLimits, shareBlockOf } from "../lib/classroom-capabilities";
-import { handCommand, ROOM_NEWS_COMMAND } from "../lib/classroom-chat";
-import { hostReportFor, LcicEmbedAdapter, LCIC_FRAME_PERMISSIONS, MediaAdapterUnavailableError, ownVideoRatio, videoRatioOf, ZoomVideoSdkMediaAdapter, zoomDisplayNameOf } from "../lib/classroom-media";
+import { handCommand, ROOM_NEWS_COMMAND, zoomBoardCommand } from "../lib/classroom-chat";
+import { BOARD_SEEN_WAIT_MS, BOARD_WORD_EVERY_MS, BOARD_WORD_LASTS_MS, hostReportFor, LcicEmbedAdapter, LCIC_FRAME_PERMISSIONS, MediaAdapterUnavailableError, ownVideoRatio, videoRatioOf, ZoomVideoSdkMediaAdapter, zoomDisplayNameOf } from "../lib/classroom-media";
 import { ClassroomProviderUnavailableError, classroomProvider } from "../lib/classroom-provider";
 import { isTestLesson, LcicApiError, lcicStatusOf, memoryRoomRegistry, tc3Sign, tencentLcicConfig, tencentLcicProvider, verifyLcicCallback } from "../lib/classroom-vendors/tencent-lcic";
 import { zoomApiToken, zoomSessionPath, zoomVideoSdkConfig, zoomVideoSdkProvider } from "../lib/classroom-vendors/zoom-video-sdk";
@@ -574,6 +574,8 @@ describe("browser adapters", () => {
     // In-class chat and the command channel (2026-11-12), recorded apart from `calls` so the older
     // checks of the call order stay as they were. A *Answer option stands for Zoom's failure answer.
     const chatSent = [], privileges = [], commandsSent = [];
+    // 2026-12-09: the options of each startShareScreen, apart from `calls` (its order checks stay as they were).
+    const shareOptions = [];
     const chat = {
       sendToAll: async (text) => { chatSent.push(text); return chatAnswer ?? { id: `m${chatSent.length}`, message: text, sender: { userId: 1, name: "TEST-T01" }, receiver: { userId: 0, name: "" }, timestamp: 1 }; },
       setPrivilege: async (value) => { privileges.push(value); return ""; },
@@ -637,7 +639,7 @@ describe("browser adapters", () => {
       },
       detachVideo: async (userId) => calls.push(`detach:${userId}`),
       isStartShareScreenWithVideoElement: () => true,
-      startShareScreen: async (target) => { calls.push(`share:${target.tag}`); if (shareError) throw shareError; },
+      startShareScreen: async (target, options) => { calls.push(`share:${target.tag}`); shareOptions.push(options ?? null); if (shareError) throw shareError; },
       stopShareScreen: async () => calls.push("stopShare"),
       getActiveShareUserId: () => sharingAtJoin,
       attachShareView: async (userId) => { calls.push(`shareView:${userId}`); return { nodeType: 1, tag: `shared:${userId}` }; },
@@ -710,7 +712,7 @@ describe("browser adapters", () => {
     const failViews = (error, times) => { failingView = error; viewFailures = times; };
     const setSharePrivilege = value => { sharePrivilege = value; };
     const setCanBoard = value => { canBoard = value; };
-    return { calls, players, handlers, users, sdk, created, listening, holdNextJoin, holdNextView, holdNextAudio, failNextAudio, isMuted: () => audioMuted, setPresenter, setSharer, failViews, setSharePrivilege, setCanBoard, releaseJoin: () => releaseJoin(), releaseVideo: () => releaseVideo(), qualities, chatSent, privileges, commandsSent };
+    return { calls, players, handlers, users, sdk, created, listening, holdNextJoin, holdNextView, holdNextAudio, failNextAudio, isMuted: () => audioMuted, setPresenter, setSharer, failViews, setSharePrivilege, setCanBoard, releaseJoin: () => releaseJoin(), releaseVideo: () => releaseVideo(), qualities, chatSent, privileges, commandsSent, shareOptions };
   }
   const zoomJoin = { sessionToken: "synthetic.jwt.token", sessionName: "ihear-l-test-v01", lessonCode: "TEST-V01", participantCode: "TEST-T01", role: "tutor" };
   // Zoom calls its handlers without waiting; let their asynchronous work finish.
@@ -1049,6 +1051,117 @@ describe("browser adapters", () => {
       await adapter.leave();
       vi.advanceTimersByTime(5_000);
       expect(zoom.commandsSent).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 2026-12-09 (real Zoom, the sitting of 12/09): a phone saw nothing of a Zoom whiteboard a computer
+  // had opened, and no word about it (Zoom has no whiteboard on phones and tells them nothing).
+  const boardTimers = { toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] };
+  const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+  test("ZB-1: the page that presents Zoom's whiteboard says so on the command channel: when it opens, to anyone who comes in, again every BOARD_WORD_EVERY_MS while it stays open, and that it closed; leaving ends the repeat", async () => {
+    const { zoom, adapter } = await joined();
+    vi.useFakeTimers(boardTimers);
+    try {
+      const words = () => zoom.commandsSent.filter(text => text === zoomBoardCommand(true) || text === zoomBoardCommand(false));
+      expect(await adapter.setWhiteboard(true)).toBe(true);
+      expect(words()).toEqual([zoomBoardCommand(true)]);
+      zoom.handlers.get("user-added")([{ userId: 5 }]);
+      expect(words()).toEqual([zoomBoardCommand(true), zoomBoardCommand(true)]);
+      vi.advanceTimersByTime(BOARD_WORD_EVERY_MS);
+      expect(words()).toHaveLength(3);
+      expect(await adapter.setWhiteboard(false)).toBe(false);
+      expect(words().at(-1)).toBe(zoomBoardCommand(false));
+      vi.advanceTimersByTime(BOARD_WORD_EVERY_MS * 3);
+      zoom.handlers.get("user-added")([{ userId: 6 }]);
+      expect(words()).toHaveLength(4);
+      // Presenting again, then leaving the room: nothing more is said afterwards.
+      expect(await adapter.setWhiteboard(true)).toBe(true);
+      await adapter.leave();
+      const after = words().length;
+      vi.advanceTimersByTime(BOARD_WORD_EVERY_MS * 3);
+      expect(words()).toHaveLength(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("ZB-2: a page that hears another page present Zoom's whiteboard, and shows none after BOARD_SEEN_WAIT_MS, says it cannot (a phone); its closing word, its presenter leaving, the word not said again for BOARD_WORD_LASTS_MS, or leaving the room end that", async () => {
+    const { zoom, adapter, events } = await joined();
+    vi.useFakeTimers(boardTimers);
+    try {
+      const command = zoom.handlers.get("command-channel-message");
+      const unseen = () => events.filter(event => event.type === "board-unseen").map(event => event.open);
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS - 1);
+      expect(unseen()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(unseen()).toEqual([true]);
+      // Said again (the presenter's repeat): nothing new.
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen()).toEqual([true]);
+      // Someone else's closing word is not about this board; its presenter's is.
+      command({ senderId: 8, text: zoomBoardCommand(false) });
+      expect(unseen()).toEqual([true]);
+      command({ senderId: 7, text: zoomBoardCommand(false) });
+      expect(unseen()).toEqual([true, false]);
+      // Its presenter leaves the session.
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen()).toEqual([true, false, true]);
+      zoom.handlers.get("user-removed")([{ userId: 7 }]);
+      expect(unseen()).toEqual([true, false, true, false]);
+      // Not said again for BOARD_WORD_LASTS_MS (a closing word lost while this page was offline).
+      command({ senderId: 9, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen().at(-1)).toBe(true);
+      vi.advanceTimersByTime(BOARD_WORD_LASTS_MS - BOARD_SEEN_WAIT_MS);
+      expect(unseen().at(-1)).toBe(false);
+      // This page's own word, a word without a sender, and other words change nothing; none is a hand.
+      const before = unseen().length;
+      command({ senderId: 1, text: zoomBoardCommand(true) });
+      command({ text: zoomBoardCommand(true) });
+      command({ senderId: 7, text: '{"ihear":1,"zoomBoard":"yes"}' });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS * 2);
+      expect(unseen()).toHaveLength(before);
+      expect(events.filter(event => event.type === "hands" || event.type === "room-news")).toHaveLength(0);
+      // Leaving the room ends it as well.
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen().at(-1)).toBe(true);
+      await adapter.leave();
+      expect(unseen().at(-1)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("ZB-3: a page where Zoom shows that board itself (a computer) is never told it cannot; one where Zoom shows it only after the wait is told, then untold", async () => {
+    const { zoom, events } = await joined();
+    const unseen = () => events.filter(event => event.type === "board-unseen").map(event => event.open);
+    const command = zoom.handlers.get("command-channel-message");
+    const peerBoard = zoom.handlers.get("peer-whiteboard-state-change");
+    peerBoard({ action: "Start", userId: 7 });
+    await settle();
+    vi.useFakeTimers(boardTimers);
+    try {
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS * 2);
+      expect(unseen()).toEqual([]);
+      peerBoard({ action: "Stop", userId: 7 });
+      await flush();
+      command({ senderId: 7, text: zoomBoardCommand(false) });
+      expect(unseen()).toEqual([]);
+      // The word first, Zoom's own report only after the wait.
+      command({ senderId: 7, text: zoomBoardCommand(true) });
+      vi.advanceTimersByTime(BOARD_SEEN_WAIT_MS);
+      expect(unseen()).toEqual([true]);
+      peerBoard({ action: "Start", userId: 7 });
+      await flush();
+      expect(unseen()).toEqual([true, false]);
+      expect(events.filter(event => event.type === "whiteboard").at(-1).state).toBe("viewing");
     } finally {
       vi.useRealTimers();
     }
@@ -1486,6 +1599,20 @@ describe("browser adapters", () => {
     await adapter.setScreenShare(true);
     zoom.handlers.get("passively-stop-share")({});
     expect(events.at(-1)).toMatchObject({ type: "share", state: "none" });
+  });
+
+  // 2026-12-09 (real Zoom, the sitting of 12/09): with the shared tab's sound on, Zoom stopped the
+  // sharer's microphone; the others no longer heard them until the share ended.
+  test("SA-1: every share asks Zoom for the picture only (hideShareAudioOption), so Zoom never takes the sharer's microphone for the shared sound", async () => {
+    const { zoom, adapter } = await joined();
+    expect(await adapter.setScreenShare(true)).toBe(true);
+    await adapter.setScreenShare(false);
+    expect(await adapter.setScreenShare(true)).toBe(true);
+    expect(zoom.shareOptions).toEqual([{ hideShareAudioOption: true }, { hideShareAudioOption: true }]);
+    // The same in a fixed room, for an ordinary participant.
+    const room = await joined({}, undefined, { ...zoomJoin, role: "student", participantCode: "TEST-S01", equalTools: true });
+    expect(await room.adapter.setScreenShare(true)).toBe(true);
+    expect(room.zoom.shareOptions).toEqual([{ hideShareAudioOption: true }]);
   });
 
   // 2026-12-03 (the user: Zoom's tools beside a shared screen): marks on a shared screen, Zoom's annotation.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { appendChat, CHAT_MAX_LENGTH, CHAT_MAX_LINES, chatNameOf, chatTextOf, handCommand, parseHandCommand } from "../lib/classroom-chat";
+import { appendChat, CHAT_MAX_LENGTH, CHAT_MAX_LINES, chatNameOf, chatTextOf, handCommand, parseHandCommand, parseZoomBoardCommand, ROOM_NEWS_COMMAND, zoomBoardCommand } from "../lib/classroom-chat";
 
 // In-class chat and raised hands (2026-11-12): the rules shared by the room page and its media
 // adapters. Nothing here is saved anywhere; these are the checks on what a line or a hand may be.
@@ -56,5 +56,19 @@ describe("a raised hand on the command channel", () => {
       '{"ihear":1,"hand":true,"extra":1}', '{"ihear":1,"hand":true,"__proto__":{"x":1}}', `{"ihear":1,"hand":true,"pad":"${"x".repeat(300)}"}`,
     ]) expect(parseHandCommand(text), text).toBeNull();
     for (const value of [null, undefined, 1, {}]) expect(parseHandCommand(value)).toBeNull();
+  });
+});
+
+// 2026-12-09 (real Zoom: a phone saw nothing of a Zoom whiteboard a computer had opened).
+describe("Zoom's whiteboard on the command channel", () => {
+  test("ZBW-1: open and closed read back as sent; only those two exact words count, and neither is a hand", () => {
+    expect(JSON.parse(zoomBoardCommand(true))).toEqual({ ihear: 1, zoomBoard: true });
+    expect([parseZoomBoardCommand(zoomBoardCommand(true)), parseZoomBoardCommand(zoomBoardCommand(false))]).toEqual([true, false]);
+    for (const text of [
+      ROOM_NEWS_COMMAND, handCommand(true), "", "null", '{"zoomBoard":true}', '{"ihear":2,"zoomBoard":true}', '{"ihear":1,"zoomBoard":"yes"}',
+      '{"ihear":1,"zoomBoard":true,"extra":1}', '{ "ihear": 1, "zoomBoard": true }', '{"zoomBoard":true,"ihear":1}',
+    ]) expect(parseZoomBoardCommand(text), text).toBeNull();
+    for (const value of [null, undefined, 1, {}, true]) expect(parseZoomBoardCommand(value)).toBeNull();
+    for (const open of [true, false]) expect(parseHandCommand(zoomBoardCommand(open))).toBeNull();
   });
 });

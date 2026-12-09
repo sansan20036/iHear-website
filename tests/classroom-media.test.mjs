@@ -502,6 +502,44 @@ describe("D-14: a fixed room's teaching tools in the test classroom", () => {
     expect([...FIXED_ROOM_SCENARIOS].sort()).toEqual(["board-for-everyone", "board-host-only"]);
     expect([...FIXED_ROOM_SCENARIOS].every(scenario => SYNTHETIC_SCENARIOS.includes(scenario))).toBe(true);
   });
+
+  // 2026-12-09 (real Zoom, the sitting of 12/09): a phone saw nothing of a Zoom whiteboard a computer
+  // had opened. The test classroom plays the word that reaches such a device, and its end.
+  test("ZB-4: the synthetic Zoom board this device cannot show: told only while connected with no board here; ended by its closing, a board shown here, a failure or leaving", async () => {
+    const adapter = new SyntheticMediaAdapter({ connectDelayMs: 0 });
+    const events = recorded(adapter);
+    const unseen = () => events.filter(event => event.type === "board-unseen").map(event => event.open);
+    adapter.simulate("remote-board-unseen");
+    expect(unseen()).toEqual([]);
+    await adapter.join(joinInput);
+    adapter.simulate("remote-board-unseen");
+    adapter.simulate("remote-board-unseen");
+    expect(unseen()).toEqual([true]);
+    adapter.simulate("remote-board-unseen-ends");
+    adapter.simulate("remote-board-unseen-ends");
+    expect(unseen()).toEqual([true, false]);
+    // A board this page shows (its own or someone else's) is not one it cannot show.
+    adapter.simulate("remote-board-unseen");
+    expect(await adapter.setWhiteboard(true)).toBe(true);
+    expect(unseen()).toEqual([true, false, true, false]);
+    adapter.simulate("remote-board-unseen");
+    expect(unseen()).toEqual([true, false, true, false]);
+    await adapter.setWhiteboard(false);
+    adapter.simulate("remote-board-unseen");
+    adapter.simulate("remote-opens-whiteboard");
+    expect(unseen()).toEqual([true, false, true, false, true, false]);
+    adapter.simulate("remote-closes-whiteboard");
+    // A failure, or leaving, ends it too.
+    adapter.simulate("remote-board-unseen");
+    adapter.simulate("connection-failed");
+    expect(unseen().at(-1)).toBe(false);
+    await adapter.join(joinInput);
+    adapter.simulate("remote-board-unseen");
+    await adapter.leave();
+    expect(unseen().slice(-2)).toEqual([true, false]);
+    // The event is the page's own: never reported to the host as a problem.
+    expect(hostReportFor({ type: "board-unseen", open: true, at: 1 })).toBeNull();
+  });
 });
 
 // P3-Auth (2026-11-08): when the page leaves the room by itself. Only the server's refusal of

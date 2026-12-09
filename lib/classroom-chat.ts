@@ -55,6 +55,18 @@ export function handCommand(up: boolean, forUser?: number): string {
 export const ROOM_NEWS_COMMAND = JSON.stringify({ ihear: 1, news: "room" });
 export const isRoomNewsCommand = (text: unknown) => text === ROOM_NEWS_COMMAND;
 
+// 2026-12-09 (real Zoom, the sitting of 12/09: a phone saw nothing of a Zoom whiteboard a computer had
+// opened, and no word about it; Zoom has no whiteboard on phones and tells them nothing): the page that
+// presents Zoom's whiteboard says so on the command channel, {"ihear":1,"zoomBoard":true} when it opens
+// (again for anyone who comes in later, and now and then while it stays open) and
+// {"ihear":1,"zoomBoard":false} when it closes. Only these two exact words count.
+export const zoomBoardCommand = (open: boolean) => JSON.stringify({ ihear: 1, zoomBoard: open });
+export function parseZoomBoardCommand(text: unknown): boolean | null {
+  if (text === zoomBoardCommand(true)) return true;
+  if (text === zoomBoardCommand(false)) return false;
+  return null;
+}
+
 // Anything else on the channel, or anything malformed, is not ours and is ignored.
 export function parseHandCommand(text: unknown): HandCommand | null {
   if (typeof text !== "string" || text.length > 200) return null;
