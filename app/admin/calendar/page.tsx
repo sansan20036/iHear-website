@@ -5,65 +5,75 @@ import { useEffect, useMemo, useState } from "react";
 import {
   HOME_CALENDAR_LIMITS,
   HOME_CALENDAR_MAX_EVENTS,
+  HOME_CALENDAR_TIME_ZONE,
   HomeCalendarValidationError,
+  homeCalendarStartInstant,
   parseHomeCalendarConfig,
   type HomeCalendarConfig,
   type HomeCalendarEvent,
 } from "../../../lib/home-calendar-types";
+import { COMMON_TIME_ZONES, wallIn } from "../../../lib/zoned-time";
 import { adminFetch, displayError } from "../admin-api";
 import { useAdmin, type AdminLocale } from "../admin-context";
+import { shortStamp, zoneName } from "../classrooms/time-zone-names";
 
 type Published = { config: HomeCalendarConfig; recordVersion: number };
-type Draft = { id: string; title: string; date: string; allDay: boolean; startTime: string; endTime: string; description: string; linkUrl: string; linkLabel: string };
+type Draft = { id: string; title: string; date: string; allDay: boolean; startTime: string; endTime: string; timeZone: string; description: string; linkUrl: string; linkLabel: string };
+// A new event is entered in US Eastern time; the same start is also shown in Taiwan time.
+const TAIWAN = "Asia/Taipei";
 
 const copy = {
   zhHant: {
     title: "首頁行事曆", intro: "新增、修改或刪除的活動，儲存後會立即顯示在首頁；訪客只能查看。",
-    zone: "所有時間請以台北時間（UTC+8）填寫。首頁會顯示台北時間，訪客在其他時區時再附上當地時間。",
+    zone: "新活動預設以美東時間填寫，每個活動都可以改選時區。網站預設顯示美東時間，訪客可以自行切換時區。",
     viewHome: "查看首頁", add: "新增活動", upcoming: "即將到來的活動", past: "已過去的活動", noEvents: "目前沒有活動。按「新增活動」開始建立。",
     noUpcoming: "沒有即將到來的活動。", edit: "修改", remove: "刪除", confirmRemove: (name: string) => `確定要刪除「${name}」嗎？刪除後首頁會立即移除。`,
     confirmDelete: "確定刪除", cancel: "取消", newTitle: "新增活動", editTitle: "修改活動", name: "活動名稱", date: "日期", allDay: "全天活動（不設定時間）",
     start: "開始時間", end: "結束時間（可不填）", description: "說明（可不填）", linkUrl: "相關連結（可不填）", linkUrlHelp: "完整網址，例如 https://…",
     linkLabel: "連結文字（可不填）", linkLabelHelp: "不填時顯示「相關連結」", save: "儲存", saving: "儲存中…", saved: "已儲存，首頁已更新。", deleted: "已刪除，首頁已更新。",
     loading: "正在載入行事曆…", unavailable: "行事曆暫時無法載入，請稍後重新整理。", conflict: "其他管理員剛更新了行事曆。你的草稿仍在畫面上；請按「重新載入」後再儲存。",
-    reload: "重新載入", signin: "登入已過期，請在新分頁重新登入後再儲存。", forbidden: "這個帳號目前沒有管理權限。", allDayLabel: "全天", taipei: "台北時間",
+    reload: "重新載入", signin: "登入已過期，請在新分頁重新登入後再儲存。", forbidden: "這個帳號目前沒有管理權限。", allDayLabel: "全天",
+    timeZone: "時區", timeZoneHelp: "日期和時間都以這個時區為準", elsewhere: "開始時間換算：",
     counter: (count: number, max: number) => `${count}/${max} 字`, full: `行事曆最多 ${HOME_CALENDAR_MAX_EVENTS} 個活動，請先刪除已過去的活動。`,
     problems: { required: "此欄位不能空白。", too_long: "內容太長。", single_line: "請保持一行，不要換行。", unsupported: "含有無法儲存的字元。",
-      invalid_date: "請選擇日期。", invalid_time: "請輸入時間。", end_before_start: "結束時間要晚於開始時間。", invalid_link: "請輸入以 https:// 開頭的完整網址。", other: "請檢查這個欄位。" },
+      invalid_date: "請選擇日期。", invalid_time: "請輸入時間。", invalid_time_zone: "請選擇時區。",
+      nonexistent_time: "這個時區在這一天沒有這個時間（當天時鐘會往前調）。請改填另一個時間。", ambiguous_time: "這個時區在這一天會出現兩次這個時間（當天時鐘會往回調）。請改填另一個時間。", end_before_start: "結束時間要晚於開始時間。", invalid_link: "請輸入以 https:// 開頭的完整網址。", other: "請檢查這個欄位。" },
   },
   zhHans: {
     title: "首页行事历", intro: "新增、修改或删除的活动，保存后会立即显示在首页；访客只能查看。",
-    zone: "所有时间请以台北时间（UTC+8）填写。首页会显示台北时间，访客在其他时区时再附上当地时间。",
+    zone: "新活动默认以美东时间填写，每个活动都可以改选时区。网站默认显示美东时间，访客可以自行切换时区。",
     viewHome: "查看首页", add: "新增活动", upcoming: "即将到来的活动", past: "已过去的活动", noEvents: "目前没有活动。按“新增活动”开始建立。",
     noUpcoming: "没有即将到来的活动。", edit: "修改", remove: "删除", confirmRemove: (name: string) => `确定要删除“${name}”吗？删除后首页会立即移除。`,
     confirmDelete: "确定删除", cancel: "取消", newTitle: "新增活动", editTitle: "修改活动", name: "活动名称", date: "日期", allDay: "全天活动（不设定时间）",
     start: "开始时间", end: "结束时间（可不填）", description: "说明（可不填）", linkUrl: "相关链接（可不填）", linkUrlHelp: "完整网址，例如 https://…",
     linkLabel: "链接文字（可不填）", linkLabelHelp: "不填时显示“相关链接”", save: "保存", saving: "保存中…", saved: "已保存，首页已更新。", deleted: "已删除，首页已更新。",
     loading: "正在加载行事历…", unavailable: "行事历暂时无法加载，请稍后刷新。", conflict: "其他管理员刚更新了行事历。你的草稿仍在画面上；请按“重新加载”后再保存。",
-    reload: "重新加载", signin: "登录已过期，请在新标签页重新登录后再保存。", forbidden: "这个账号目前没有管理权限。", allDayLabel: "全天", taipei: "台北时间",
+    reload: "重新加载", signin: "登录已过期，请在新标签页重新登录后再保存。", forbidden: "这个账号目前没有管理权限。", allDayLabel: "全天",
+    timeZone: "时区", timeZoneHelp: "日期和时间都以这个时区为准", elsewhere: "开始时间换算：",
     counter: (count: number, max: number) => `${count}/${max} 字`, full: `行事历最多 ${HOME_CALENDAR_MAX_EVENTS} 个活动，请先删除已过去的活动。`,
     problems: { required: "此栏位不能空白。", too_long: "内容太长。", single_line: "请保持一行，不要换行。", unsupported: "含有无法保存的字符。",
-      invalid_date: "请选择日期。", invalid_time: "请输入时间。", end_before_start: "结束时间要晚于开始时间。", invalid_link: "请输入以 https:// 开头的完整网址。", other: "请检查这个栏位。" },
+      invalid_date: "请选择日期。", invalid_time: "请输入时间。", invalid_time_zone: "请选择时区。",
+      nonexistent_time: "这个时区在这一天没有这个时间（当天时钟会往前调）。请改填另一个时间。", ambiguous_time: "这个时区在这一天会出现两次这个时间（当天时钟会往回调）。请改填另一个时间。", end_before_start: "结束时间要晚于开始时间。", invalid_link: "请输入以 https:// 开头的完整网址。", other: "请检查这个栏位。" },
   },
   en: {
     title: "Homepage calendar", intro: "Events you add, change or delete appear on the homepage as soon as you save. Visitors can only view them.",
-    zone: "Enter every time in Taipei time (UTC+8). The homepage shows Taipei time and, for visitors in another time zone, their local time too.",
+    zone: "A new event is entered in US Eastern time; each event can use another time zone. The website shows US Eastern time first, and visitors can choose another time zone.",
     viewHome: "View homepage", add: "Add event", upcoming: "Upcoming events", past: "Past events", noEvents: "No events yet. Choose “Add event” to create one.",
     noUpcoming: "No upcoming events.", edit: "Edit", remove: "Delete", confirmRemove: (name: string) => `Delete “${name}”? It disappears from the homepage at once.`,
     confirmDelete: "Delete", cancel: "Cancel", newTitle: "Add event", editTitle: "Edit event", name: "Event name", date: "Date", allDay: "All-day event (no time)",
     start: "Start time", end: "End time (optional)", description: "Description (optional)", linkUrl: "Link (optional)", linkUrlHelp: "A full address, such as https://…",
     linkLabel: "Link text (optional)", linkLabelHelp: "Shown as “Related link” when empty", save: "Save", saving: "Saving…", saved: "Saved. The homepage is updated.", deleted: "Deleted. The homepage is updated.",
     loading: "Loading the calendar…", unavailable: "The calendar is temporarily unavailable. Refresh later.", conflict: "Another administrator just updated the calendar. Your draft is still here; choose “Reload” and save again.",
-    reload: "Reload", signin: "Your sign-in expired. Sign in again in a new tab, then save.", forbidden: "This account has no administrator access.", allDayLabel: "All day", taipei: "Taipei time",
+    reload: "Reload", signin: "Your sign-in expired. Sign in again in a new tab, then save.", forbidden: "This account has no administrator access.", allDayLabel: "All day",
+    timeZone: "Time zone", timeZoneHelp: "The date and the times are in this time zone", elsewhere: "The start elsewhere: ",
     counter: (count: number, max: number) => `${count}/${max} characters`, full: `The calendar holds at most ${HOME_CALENDAR_MAX_EVENTS} events. Delete past events first.`,
     problems: { required: "This field is required.", too_long: "This is too long.", single_line: "Keep this on one line.", unsupported: "Remove unsupported characters.",
-      invalid_date: "Choose a date.", invalid_time: "Enter a time.", end_before_start: "The end time must be after the start time.", invalid_link: "Enter a full address starting with https://.", other: "Check this field." },
+      invalid_date: "Choose a date.", invalid_time: "Enter a time.", invalid_time_zone: "Choose a time zone.",
+      nonexistent_time: "This time does not exist on this date in this time zone (the clocks go forward). Enter another time.", ambiguous_time: "This time happens twice on this date in this time zone (the clocks go back). Enter another time.", end_before_start: "The end time must be after the start time.", invalid_link: "Enter a full address starting with https://.", other: "Check this field." },
   },
 };
 
-function taipeiToday() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-}
+const todayIn = (timeZone: string) => wallIn(Date.now(), timeZone).date;
 
 function dateLabel(date: string, locale: AdminLocale) {
   const [year, month, day] = date.split("-").map(Number);
@@ -72,16 +82,27 @@ function dateLabel(date: string, locale: AdminLocale) {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-const emptyDraft = (): Draft => ({ id: crypto.randomUUID(), title: "", date: taipeiToday(), allDay: false, startTime: "", endTime: "", description: "", linkUrl: "", linkLabel: "" });
+const emptyDraft = (): Draft => ({
+  id: crypto.randomUUID(), title: "", date: todayIn(HOME_CALENDAR_TIME_ZONE), allDay: false, startTime: "", endTime: "",
+  timeZone: HOME_CALENDAR_TIME_ZONE, description: "", linkUrl: "", linkLabel: "",
+});
 const toDraft = (item: HomeCalendarEvent): Draft => ({
   id: item.id, title: item.title, date: item.date, allDay: !item.startTime, startTime: item.startTime ?? "", endTime: item.endTime ?? "",
-  description: item.description, linkUrl: item.link?.url ?? "", linkLabel: item.link?.label ?? "",
+  timeZone: item.timeZone, description: item.description, linkUrl: item.link?.url ?? "", linkLabel: item.link?.label ?? "",
 });
 const fromDraft = (draft: Draft): HomeCalendarEvent => ({
   id: draft.id, title: draft.title, date: draft.date, startTime: draft.allDay ? null : draft.startTime || null,
-  endTime: draft.allDay ? null : draft.endTime || null, description: draft.description,
+  endTime: draft.allDay ? null : draft.endTime || null, timeZone: draft.timeZone, description: draft.description,
   link: draft.linkUrl.trim() || draft.linkLabel.trim() ? { url: draft.linkUrl, label: draft.linkLabel } : null,
 });
+// The same start in US Eastern and in Taiwan time (whichever the event is not entered in), so the
+// person entering a time can check the conversion. Empty for an all-day or unfinished event.
+function elsewhere(item: Pick<HomeCalendarEvent, "date" | "startTime" | "timeZone">, locale: AdminLocale) {
+  const start = homeCalendarStartInstant(item);
+  if (!start) return "";
+  return [HOME_CALENDAR_TIME_ZONE, TAIWAN].filter(timeZone => timeZone !== item.timeZone)
+    .map(timeZone => `${zoneName(timeZone, locale)} ${shortStamp(start.getTime(), timeZone, locale)}`).join(" · ");
+}
 // Validation errors name the field as events.<index>.<name>; the form shows them by name.
 const fieldOf = (field: string) => field.split(".").slice(2).join(".");
 
@@ -107,10 +128,24 @@ export default function HomeCalendarAdminPage() {
   const dirty = Boolean(draft && JSON.stringify(draft) !== original);
   useEffect(() => { setDirty("home-calendar-form", dirty); return () => setDirty("home-calendar-form", false); }, [dirty, setDirty]);
 
-  const today = taipeiToday();
-  const events = published?.config.events ?? [];
-  const upcoming = useMemo(() => events.filter(item => item.date >= today), [events, today]);
-  const past = useMemo(() => events.filter(item => item.date < today).reverse(), [events, today]);
+  const today = todayIn(HOME_CALENDAR_TIME_ZONE);
+  const events = published?.config.events;
+  // An event is past once its date is over in its own time zone. `today` recomputes the lists
+  // when the day changes.
+  const { upcoming, past, conversions } = useMemo(() => {
+    const todays = new Map<string, string>();
+    const isPast = (item: HomeCalendarEvent) => {
+      if (!todays.has(item.timeZone)) todays.set(item.timeZone, todayIn(item.timeZone));
+      return item.date < todays.get(item.timeZone)!;
+    };
+    const all = events ?? [];
+    return {
+      upcoming: all.filter(item => !isPast(item)), past: all.filter(isPast).reverse(),
+      conversions: new Map(all.map(item => [item.id, elsewhere(item, locale)])),
+    };
+  }, [events, locale, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const zones: readonly string[] = draft && !(COMMON_TIME_ZONES as readonly string[]).includes(draft.timeZone) ? [draft.timeZone, ...COMMON_TIME_ZONES] : COMMON_TIME_ZONES;
+  const preview = draft && !draft.allDay ? elsewhere(draft, locale) : "";
 
   function open(next: Draft) { setDraft(next); setOriginal(JSON.stringify(next)); setProblem(null); setMessage(null); setConfirming(null); }
 
@@ -164,11 +199,12 @@ export default function HomeCalendarAdminPage() {
   const edit = (patch: Partial<Draft>) => { if (draft) setDraft({ ...draft, ...patch }); setProblem(null); };
   const invalid = (name: string) => problem?.field === name || problem?.field.startsWith(`${name}.`) ? "true" : undefined;
   const problemText = (name: string) => invalid(name) && problem ? (text.problems as Record<string, string>)[problem.code] ?? text.problems.other : "";
-  const timeLabel = (item: HomeCalendarEvent) => item.startTime ? `${item.startTime}${item.endTime ? `–${item.endTime}` : ""} ${text.taipei}` : text.allDayLabel;
+  const timeLabel = (item: HomeCalendarEvent) => item.startTime ? `${item.startTime}${item.endTime ? `–${item.endTime}` : ""} ${zoneName(item.timeZone, locale)}` : text.allDayLabel;
 
   const card = (item: HomeCalendarEvent) => (
     <article className="admin-card admin-calendar-event" key={item.id} data-calendar-event={item.id}>
       <div className="admin-calendar-when"><strong>{dateLabel(item.date, locale)}</strong><span>{timeLabel(item)}</span></div>
+      {conversions.get(item.id) && <p className="admin-muted admin-calendar-elsewhere">{conversions.get(item.id)}</p>}
       <h3>{item.title}</h3>
       {item.description && <p className="admin-calendar-description">{item.description}</p>}
       {item.link && <p><a href={item.link.url} target="_blank" rel="noopener noreferrer">{item.link.label || item.link.url}</a></p>}
@@ -209,7 +245,7 @@ export default function HomeCalendarAdminPage() {
 
       {draft && (
         <form className="admin-panel admin-calendar-form" onSubmit={event => void submit(event)} noValidate>
-          <h2>{events.some(item => item.id === draft.id) ? text.editTitle : text.newTitle}</h2>
+          <h2>{events?.some(item => item.id === draft.id) ? text.editTitle : text.newTitle}</h2>
           <div className="admin-form-grid">
             <label className="admin-field admin-calendar-wide">
               <span>{text.name} <small>{text.counter([...draft.title].length, HOME_CALENDAR_LIMITS.title)}</small></span>
@@ -226,16 +262,24 @@ export default function HomeCalendarAdminPage() {
               <span>{text.allDay}</span>
             </label>
             {!draft.allDay && <>
+              <label className="admin-field admin-calendar-wide">
+                <span>{text.timeZone} <small>{text.timeZoneHelp}</small></span>
+                <select name="timeZone" value={draft.timeZone} aria-invalid={invalid("timeZone")} onChange={event => edit({ timeZone: event.target.value })}>
+                  {zones.map(timeZone => <option key={timeZone} value={timeZone}>{zoneName(timeZone, locale)}</option>)}
+                </select>
+                {problemText("timeZone") && <small className="admin-calendar-problem">{problemText("timeZone")}</small>}
+              </label>
               <label className="admin-field">
-                <span>{text.start} <small>{text.taipei}</small></span>
+                <span>{text.start}</span>
                 <input type="time" name="startTime" value={draft.startTime} aria-invalid={invalid("startTime")} onChange={event => edit({ startTime: event.target.value })} />
                 {problemText("startTime") && <small className="admin-calendar-problem">{problemText("startTime")}</small>}
               </label>
               <label className="admin-field">
-                <span>{text.end} <small>{text.taipei}</small></span>
+                <span>{text.end}</span>
                 <input type="time" name="endTime" value={draft.endTime} aria-invalid={invalid("endTime")} onChange={event => edit({ endTime: event.target.value })} />
                 {problemText("endTime") && <small className="admin-calendar-problem">{problemText("endTime")}</small>}
               </label>
+              {preview && <p className="admin-muted admin-calendar-wide admin-calendar-elsewhere" data-calendar-elsewhere aria-live="polite">{text.elsewhere}{preview}</p>}
             </>}
             <label className="admin-field admin-calendar-wide">
               <span>{text.description} <small>{text.counter([...draft.description].length, HOME_CALENDAR_LIMITS.description)}</small></span>
@@ -260,7 +304,7 @@ export default function HomeCalendarAdminPage() {
         </form>
       )}
 
-      {published && (events.length === 0 ? <p className="admin-empty">{text.noEvents}</p> : <>
+      {published && (published.config.events.length === 0 ? <p className="admin-empty">{text.noEvents}</p> : <>
         <div className="admin-panel admin-calendar-group">
           <h2>{text.upcoming}</h2>
           {upcoming.length ? <div className="admin-calendar-list">{upcoming.map(card)}</div> : <p className="admin-muted">{text.noUpcoming}</p>}

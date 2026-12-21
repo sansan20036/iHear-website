@@ -1,7 +1,8 @@
 // The homepage calendar across screen sizes and the full calendar page (/events) with its three
 // layouts (Monthly, Agenda, Pinboard), on the built application with disposable local storage
 // and a test-only owner session. No production credentials, data or requests are used.
-// home-calendar.smoke.mjs (the accepted 12 checks) is left unchanged; this file adds to it.
+// home-calendar.smoke.mjs covers adding, editing and the time zone choice on the homepage; this
+// file adds the layouts.
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, expect } from '@playwright/test';
@@ -21,7 +22,9 @@ async function check(name, action) {
 }
 const shot = (page, name, options = {}) => page.screenshot({ path: path.join(directory, `${name}.png`), ...options });
 const context = options => localContext(browser, origin, { external: report.externalRequests, locale: 'zh-TW', timezoneId: 'Asia/Taipei', ...options });
-const taipeiDate = days => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + days * 86_400_000));
+// The calendar shows US Eastern time first, so its days are Eastern dates.
+const easternDate = days => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + days * 86_400_000));
+const EASTERN = 'America/New_York';
 const boxes = page => page.evaluate(() => {
   const rect = selector => { const node = document.querySelector(selector); if (!node) return null; const r = node.getBoundingClientRect(); return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height }; };
   return { text: rect('.hero-grid > div:first-child'), photo: rect('.hero-photo'), fc1: rect('.float-card.fc1'), fc2: rect('.float-card.fc2'), calendar: rect('[data-home-calendar]'), stats: rect('.stats-band'), hero: rect('.hero') };
@@ -59,14 +62,15 @@ try {
 
   const ownerContext = await context({ email: owner, secret });
   const events = [
-    { id: 'event-0001', title: '志工培訓說明會', date: taipeiDate(2), startTime: '19:00', endTime: '20:30', description: '線上說明會，介紹志工培訓流程。\n歡迎家長一起參加。', link: { url: 'https://example.org/join', label: '報名表單' } },
-    { id: 'event-0002', title: '期中家長座談', date: taipeiDate(5), startTime: null, endTime: null, description: '', link: null },
-    { id: 'event-0003', title: '英文口說工作坊', date: taipeiDate(9), startTime: '10:00', endTime: '11:30', description: '分組練習日常對話，請先準備自我介紹。', link: { url: 'https://example.org/workshop', label: '' } },
-    { id: 'event-0004', title: '線上讀書會', date: taipeiDate(9), startTime: '14:00', endTime: null, description: '', link: null },
-    { id: 'event-0005', title: '上月成果分享會', date: taipeiDate(-7), startTime: '15:00', endTime: '16:00', description: '回顧上個月的輔導成果。', link: null },
+    { id: 'event-0001', title: '志工培訓說明會', date: easternDate(2), startTime: '19:00', endTime: '20:30', timeZone: EASTERN, description: '線上說明會，介紹志工培訓流程。\n歡迎家長一起參加。', link: { url: 'https://example.org/join', label: '報名表單' } },
+    { id: 'event-0002', title: '期中家長座談', date: easternDate(5), startTime: null, endTime: null, timeZone: EASTERN, description: '', link: null },
+    { id: 'event-0003', title: '英文口說工作坊', date: easternDate(9), startTime: '10:00', endTime: '11:30', timeZone: EASTERN, description: '分組練習日常對話，請先準備自我介紹。', link: { url: 'https://example.org/workshop', label: '' } },
+    // Entered in Taipei time: 14:00 there is 01:00 the same day in New York (02:00 on daylight time).
+    { id: 'event-0004', title: '線上讀書會', date: easternDate(9), startTime: '14:00', endTime: null, timeZone: 'Asia/Taipei', description: '', link: null },
+    { id: 'event-0005', title: '上月成果分享會', date: easternDate(-7), startTime: '15:00', endTime: '16:00', timeZone: EASTERN, description: '回顧上個月的輔導成果。', link: null },
   ];
   await check('the owner saves five events (four ahead, one past) through the existing API', async () => {
-    const response = await ownerContext.request.post(api, { headers: { Origin: origin }, data: { config: { schemaVersion: 1, timeZone: 'Asia/Taipei', events }, expectedVersion: 1 } });
+    const response = await ownerContext.request.post(api, { headers: { Origin: origin }, data: { config: { schemaVersion: 2, defaultTimeZone: EASTERN, events }, expectedVersion: 1 } });
     expect(response.status()).toBe(200);
     expect((await (await fetch(api)).json()).config.events).toHaveLength(5);
   });
@@ -85,13 +89,13 @@ try {
     const target = events[0].date;
     await visitor.setViewportSize({ width: 1440, height: 900 });
     await visitor.goto(`${origin}/events?view=monthly`);
-    if (target.slice(0, 7) !== taipeiDate(0).slice(0, 7)) await visitor.locator('.home-calendar-nav button').last().click();
+    if (target.slice(0, 7) !== easternDate(0).slice(0, 7)) await visitor.locator('.home-calendar-nav button').last().click();
     await expect(visitor.locator(`[data-date="${target}"] .home-calendar-chip`)).toContainText('志工培訓說明會');
     await expect(visitor.locator('.home-calendar-page .home-calendar-list [data-calendar-event]').first()).toBeVisible();
     await shot(visitor, 'with-events-monthly-desktop', { fullPage: true });
     await visitor.setViewportSize({ width: 390, height: 844 });
     await visitor.reload();
-    if (target.slice(0, 7) !== taipeiDate(0).slice(0, 7)) await visitor.locator('.home-calendar-nav button').last().click();
+    if (target.slice(0, 7) !== easternDate(0).slice(0, 7)) await visitor.locator('.home-calendar-nav button').last().click();
     await expect(visitor.locator(`[data-date="${target}"] .home-calendar-chips`)).toBeHidden();
     await visitor.locator(`[data-date="${target}"]`).click();
     await expect(visitor.locator('.home-calendar-page .home-calendar-list h3')).toHaveText('志工培訓說明會');
@@ -105,7 +109,10 @@ try {
     const items = visitor.locator('.home-calendar-agenda-item');
     await expect(items).toHaveCount(4);
     await expect(items.first().locator('.home-calendar-agenda-title')).toHaveText('志工培訓說明會');
-    await expect(items.first().locator('.home-calendar-event-when')).toHaveText('19:00–20:30 台北時間');
+    await expect(items.first().locator('.home-calendar-event-when')).toHaveText('19:00–20:30 美東時間');
+    // The event entered in Taipei time is shown in Eastern time too, before the 10:00 one of that day.
+    await expect(items.nth(2).locator('.home-calendar-agenda-title')).toHaveText('線上讀書會');
+    await expect(items.nth(2).locator('.home-calendar-event-when')).toHaveText(/^0[12]:00 美東時間$/);
     await shot(visitor, 'with-events-agenda-desktop', { fullPage: true });
     await visitor.locator('.home-calendar-agenda .home-calendar-more').click();
     await expect(items).toHaveCount(5);
@@ -133,6 +140,29 @@ try {
     expect(b.y).toBeGreaterThan(a.y + a.height - 1);
     expect(await noHorizontalOverflow(visitor)).toBe(true);
     await shot(visitor, 'with-events-pinboard-phone', { fullPage: true });
+  });
+
+  await check('the time zone picker on the full page: Taipei time moves the events, the choice is remembered, and it fits a phone', async () => {
+    await visitor.setViewportSize({ width: 1440, height: 900 });
+    await visitor.goto(`${origin}/events?view=agenda`);
+    const zone = visitor.locator('[data-home-calendar-page] [data-calendar-zone]');
+    const first = visitor.locator('.home-calendar-agenda-item').first();
+    await expect(zone).toHaveValue(EASTERN);
+    await zone.selectOption('Asia/Taipei');
+    await expect(zone).toBeFocused();
+    await expect(first.locator('.home-calendar-event-when')).toHaveText(/^0[78]:00–0[89]:30 台北時間$/);
+    await expect(visitor.locator('.home-calendar-agenda-item', { hasText: '線上讀書會' }).locator('.home-calendar-event-when')).toHaveText('14:00 台北時間');
+    await shot(visitor, 'with-events-agenda-taipei-desktop', { fullPage: true });
+    await visitor.reload();
+    await expect(zone).toHaveValue('Asia/Taipei');
+    await visitor.setViewportSize({ width: 390, height: 844 });
+    await visitor.goto(`${origin}/events?view=monthly`);
+    await expect(zone).toBeVisible();
+    expect(await noHorizontalOverflow(visitor)).toBe(true);
+    await shot(visitor, 'with-events-monthly-taipei-phone', { fullPage: true });
+    await zone.selectOption(EASTERN);
+    await expect(zone).toHaveValue(EASTERN);
+    await visitor.setViewportSize({ width: 1440, height: 900 });
   });
 
   await check('the chosen layout is remembered; a phone with no choice starts on Agenda; English labels follow the switch', async () => {

@@ -21,11 +21,28 @@ export const COMMON_TIME_ZONES = [
 export type WallDate = { y: number; m: number; d: number };
 export type WallTime = { h: number; min: number };
 
+// One formatter per zone (2026-12): building a formatter costs far more than using one, and the
+// homepage calendar asks for several thousand offsets when it holds 200 events. The list is
+// bounded because a zone's name can be spelled in any mix of upper and lower case.
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+/** The zone's wall-clock formatter; throws a RangeError for a name the runtime does not know. */
+function wallFormatter(timeZone: string) {
+  let formatter = wallFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    if (wallFormatters.size >= 64) wallFormatters.clear();
+    wallFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 /** A real IANA time zone with a region (America/New_York), not an offset or an abbreviation. */
 export function validTimeZone(value: unknown): value is string {
   if (typeof value !== "string" || !/^[A-Za-z]+(\/[A-Za-z0-9_+-]+){1,2}$/.test(value)) return false;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0);
+    wallFormatter(value);
     return true;
   } catch {
     return false;
@@ -51,9 +68,7 @@ const two = (value: number) => String(value).padStart(2, "0");
 
 /** The zone's offset from UTC at an instant, in minutes: Taipei 480, New York −300 or −240. */
 export function offsetMinutes(instant: number, timeZone: string) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(instant).map((part) => [part.type, part.value]));
+  const parts = Object.fromEntries(wallFormatter(timeZone).formatToParts(instant).map((part) => [part.type, part.value]));
   const asUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
   return Math.round((asUtc - instant) / 60_000);
 }
