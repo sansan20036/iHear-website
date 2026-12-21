@@ -3,16 +3,24 @@
 //   events, and a link to the full calendar page;
 // - on /events ([data-home-calendar-page]) the full calendar with three views of the same events:
 //   Monthly (a month grid), Agenda (a list by month) and Pinboard (event cards).
-// Event times are Taipei time (UTC+8); a visitor in another time zone also sees the converted
-// local time. Event text is shown as entered, in every language. Everything is built with
-// textContent, never as HTML, and only http(s) links are shown.
+// Times are shown in the calendar's own time zone first (US Eastern). The visitor can choose
+// another one, or the device's own; the choice is kept in this browser. Days on the month grid are
+// days in the chosen zone. A visitor whose device is in a different zone also sees the converted
+// local time. The server sends the instant of every timed event, so this script does no time-zone
+// arithmetic of its own. Event text is shown as entered, in every language. Everything is built
+// with textContent, never as HTML, and only http(s) links are shown.
 (() => {
   "use strict";
   const widget = document.querySelector("[data-home-calendar]");
   const page = document.querySelector("[data-home-calendar-page]");
   if (!widget && !page) return;
 
-  const TAIPEI = "Asia/Taipei";
+  // The calendar's own time zone, until the published calendar names it.
+  let defaultZone = "America/New_York";
+  // The zones a visitor can choose, besides the device's own ("local").
+  const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Asia/Taipei", "Asia/Shanghai"];
+  const LOCAL = "local";
+  const ZONE_KEY = "ihear-calendar-zone";
   // The homepage lists at most two events, so the calendar stays about as tall as the photo.
   const VISIBLE = 2;
   const VIEWS = ["monthly", "agenda", "pinboard"];
@@ -22,9 +30,13 @@
     en: {
       region: "Event calendar", title: "Event calendar", previous: "Previous month", next: "Next month", today: "This month",
       upcoming: "Upcoming", none: "No events yet.", noneUpcoming: "No upcoming events.", noneDay: "No events on this day.",
-      noneMonth: "No events this month.", allDay: "All day", taipei: "Taipei time", local: "Your time", link: "Related link",
+      noneMonth: "No events this month.", allDay: "All day", local: "Your time", link: "Related link",
       more: count => `Show ${count} more`, fewer: "Show fewer", loading: "Loading the calendar…", error: "The calendar is temporarily unavailable.",
-      retry: "Try again", note: "Times are in Taipei time (UTC+8).", manage: "✎ Manage calendar", all: "See all events →",
+      retry: "Try again", manage: "✎ Manage calendar", all: "See all events →",
+      // Each zone: its name in the picker, and the short name shown after a time.
+      zone: "Time zone", mine: name => `My time zone: ${name}`,
+      zones: { "America/New_York": ["Eastern Time (ET)", "ET"], "America/Chicago": ["Central Time (CT)", "CT"], "America/Denver": ["Mountain Time (MT)", "MT"],
+        "America/Los_Angeles": ["Pacific Time (PT)", "PT"], "Asia/Taipei": ["Taipei Time", "Taipei time"], "Asia/Shanghai": ["Beijing Time", "Beijing time"] },
       eventsOn: count => count === 1 ? "1 event" : `${count} events`, views: { monthly: "Monthly", agenda: "Agenda", pinboard: "Pinboard" },
       viewLabel: "Calendar layout", monthEvents: "This month", showPast: "Show past events", hidePast: "Hide past events", past: "Past events",
       intro: "Events and activities from iHear. Choose how to view them.", moreOnDay: count => `+${count} more`,
@@ -32,9 +44,12 @@
     zhHant: {
       region: "活動行事曆", title: "活動行事曆", previous: "上個月", next: "下個月", today: "回到本月",
       upcoming: "即將到來", none: "目前沒有活動。", noneUpcoming: "目前沒有即將到來的活動。", noneDay: "這天沒有活動。",
-      noneMonth: "這個月沒有活動。", allDay: "全天", taipei: "台北時間", local: "你的當地時間", link: "相關連結",
+      noneMonth: "這個月沒有活動。", allDay: "全天", local: "你的當地時間", link: "相關連結",
       more: count => `再顯示 ${count} 個`, fewer: "收起", loading: "正在載入行事曆…", error: "行事曆暫時無法載入。",
-      retry: "重試", note: "時間以台北時間（UTC+8）為準。", manage: "✎ 管理行事曆", all: "查看所有活動 →",
+      retry: "重試", manage: "✎ 管理行事曆", all: "查看所有活動 →",
+      zone: "時區", mine: name => `我的當地時間：${name}`,
+      zones: { "America/New_York": ["美東時間（ET）", "美東時間"], "America/Chicago": ["美中時間（CT）", "美中時間"], "America/Denver": ["美國山區時間（MT）", "山區時間"],
+        "America/Los_Angeles": ["美西時間（PT）", "美西時間"], "Asia/Taipei": ["台北時間", "台北時間"], "Asia/Shanghai": ["北京時間", "北京時間"] },
       eventsOn: count => `${count} 個活動`, views: { monthly: "月曆", agenda: "活動清單", pinboard: "活動卡片" },
       viewLabel: "顯示方式", monthEvents: "本月活動", showPast: "顯示已過去的活動", hidePast: "隱藏已過去的活動", past: "已過去的活動",
       intro: "iHear 的活動與課程資訊。可以選擇不同的顯示方式。", moreOnDay: count => `還有 ${count} 個`,
@@ -42,9 +57,12 @@
     zhHans: {
       region: "活动行事历", title: "活动行事历", previous: "上个月", next: "下个月", today: "回到本月",
       upcoming: "即将到来", none: "目前没有活动。", noneUpcoming: "目前没有即将到来的活动。", noneDay: "这天没有活动。",
-      noneMonth: "这个月没有活动。", allDay: "全天", taipei: "台北时间", local: "你的当地时间", link: "相关链接",
+      noneMonth: "这个月没有活动。", allDay: "全天", local: "你的当地时间", link: "相关链接",
       more: count => `再显示 ${count} 个`, fewer: "收起", loading: "正在加载行事历…", error: "行事历暂时无法加载。",
-      retry: "重试", note: "时间以台北时间（UTC+8）为准。", manage: "✎ 管理行事历", all: "查看所有活动 →",
+      retry: "重试", manage: "✎ 管理行事历", all: "查看所有活动 →",
+      zone: "时区", mine: name => `我的当地时间：${name}`,
+      zones: { "America/New_York": ["美东时间（ET）", "美东时间"], "America/Chicago": ["美中时间（CT）", "美中时间"], "America/Denver": ["美国山区时间（MT）", "山区时间"],
+        "America/Los_Angeles": ["美西时间（PT）", "美西时间"], "Asia/Taipei": ["台北时间", "台北时间"], "Asia/Shanghai": ["北京时间", "北京时间"] },
       eventsOn: count => `${count} 个活动`, views: { monthly: "月历", agenda: "活动清单", pinboard: "活动卡片" },
       viewLabel: "显示方式", monthEvents: "本月活动", showPast: "显示已过去的活动", hidePast: "隐藏已过去的活动", past: "已过去的活动",
       intro: "iHear 的活动与课程信息。可以选择不同的显示方式。", moreOnDay: count => `还有 ${count} 个`,
@@ -53,7 +71,14 @@
 
   let locale = localeFromDocument();
   let state = "loading";
+  // The events as published, and when each timed one starts and ends.
+  let published = [];
+  let instants = {};
+  // The same events arranged for the chosen time zone, in display order: each with its start, its
+  // end and the day (`day`) it falls on there.
   let events = [];
+  // "" (the calendar's own zone), "local" (the device's) or one of ZONES.
+  let choice = savedChoice();
   let admin = false;
 
   function localeFromDocument() {
@@ -65,17 +90,36 @@
   const text = () => labels[locale] || labels.en;
   const intl = () => intlLocales[locale] || "en-US";
 
-  function taipeiToday() {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: TAIPEI, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  // Formatters are reused: one render formats every event several times.
+  const formatters = new Map();
+  function format(localeName, options, value) {
+    const key = `${localeName} ${JSON.stringify(options)}`;
+    if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(localeName, options));
+    return formatters.get(key).format(value);
   }
+  function usableZone(timeZone) {
+    if (typeof timeZone !== "string" || !timeZone) return false;
+    try { new Intl.DateTimeFormat("en-US", { timeZone }); return true; } catch { return false; }
+  }
+  function deviceZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+  }
+  const zoneList = () => ZONES.includes(defaultZone) ? ZONES : [defaultZone, ...ZONES];
+  function savedChoice() {
+    try { const saved = localStorage.getItem(ZONE_KEY); return saved === LOCAL || ZONES.includes(saved) ? saved : ""; } catch { return ""; }
+  }
+  // The time zone the times are shown in.
+  function zone() {
+    if (choice === LOCAL) return deviceZone() || defaultZone;
+    return choice || defaultZone;
+  }
+  // The date (YYYY-MM-DD) and the time (HH:MM) of a moment in a time zone.
+  const dayIn = (moment, timeZone) => format("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }, moment);
+  const clockIn = (moment, timeZone) => format("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, moment);
+  const currentDay = () => dayIn(new Date(), zone());
   function monthOf(date) { const [year, month] = date.split("-").map(Number); return { year, month }; }
   function iso(year, month, day) { return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`; }
   function utcDate(date) { const [year, month, day] = date.split("-").map(Number); return new Date(Date.UTC(year, month - 1, day)); }
-  function instant(date, time) {
-    const [year, month, day] = date.split("-").map(Number);
-    const [hour, minute] = time.split(":").map(Number);
-    return new Date(Date.UTC(year, month - 1, day, hour - 8, minute));
-  }
   function el(tag, className, content) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -85,29 +129,53 @@
   function safeLink(url) {
     try { const parsed = new URL(url); return ["https:", "http:"].includes(parsed.protocol) ? parsed.href : ""; } catch { return ""; }
   }
-  function viewerZone() {
-    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
-  }
-  function sameWallClock(moment, zone) {
+  function sameWallClock(moment, first, second) {
     const options = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-    return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: zone }).format(moment)
-      === new Intl.DateTimeFormat("en-CA", { ...options, timeZone: TAIPEI }).format(moment);
+    return format("en-CA", { ...options, timeZone: first }, moment) === format("en-CA", { ...options, timeZone: second }, moment);
+  }
+  // The English abbreviation (EST, PDT, GMT+9) reads the same in every language.
+  const zoneCode = (timeZone, moment) => new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(moment).find(part => part.type === "timeZoneName")?.value || timeZone;
+  // A zone's name in the picker ("Eastern Time (ET)") and the short one after a time ("ET"). A
+  // zone outside the list (the device's own) gets its name in the language, or its city.
+  function zoneName(timeZone) {
+    const known = text().zones[timeZone];
+    if (known) return known[0];
+    try {
+      const name = new Intl.DateTimeFormat(intl(), { timeZone, timeZoneName: "longGeneric" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value;
+      if (name && !/^(GMT|UTC)/.test(name)) return name;
+    } catch { /* a browser without generic names: the city below */ }
+    return timeZone.split("/").pop().replace(/_/g, " ");
+  }
+  const zoneShort = (timeZone, moment) => text().zones[timeZone]?.[1] || zoneCode(timeZone, moment);
+
+  const moment = value => { const date = typeof value === "string" ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? date : null; };
+  // Arranges the published events for the chosen time zone. An all-day event keeps its own date.
+  function arrange() {
+    const shown = zone();
+    events = published.map(item => {
+      const at = Object.prototype.hasOwnProperty.call(instants, item.id) ? instants[item.id] : null;
+      const start = moment(at?.start);
+      return { ...item, start, end: start ? moment(at?.end) : null, day: start ? dayIn(start, shown) : item.date };
+    }).sort((a, b) => a.day.localeCompare(b.day)
+      || Number(Boolean(a.start)) - Number(Boolean(b.start))
+      || (a.start && b.start ? a.start - b.start : 0)
+      || a.title.localeCompare(b.title));
   }
   const dayLabel = date => new Intl.DateTimeFormat(intl(), { timeZone: "UTC", month: "long", day: "numeric", weekday: "short" }).format(utcDate(date));
   const monthLabel = (year, month) => new Intl.DateTimeFormat(intl(), { timeZone: "UTC", year: "numeric", month: "long" }).format(new Date(Date.UTC(year, month - 1, 1)));
 
+  // The time in the chosen zone and, when the device is in a different one, the device's time too.
   function timeLines(item) {
-    if (!item.startTime) return [text().allDay];
-    const lines = [`${item.startTime}${item.endTime ? `–${item.endTime}` : ""} ${text().taipei}`];
-    const zone = viewerZone();
-    const start = instant(item.date, item.startTime);
-    if (zone && zone !== TAIPEI && !sameWallClock(start, zone)) {
-      const startText = new Intl.DateTimeFormat(intl(), { timeZone: zone, month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(start);
-      const endText = item.endTime ? new Intl.DateTimeFormat(intl(), { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant(item.date, item.endTime)) : "";
-      // The English abbreviation (EST, PDT, GMT+9) reads the same in every language.
-      const zoneName = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" }).formatToParts(start).find(part => part.type === "timeZoneName")?.value || zone;
+    if (!item.start) return [text().allDay];
+    const shown = zone();
+    const lines = [`${clockIn(item.start, shown)}${item.end ? `–${clockIn(item.end, shown)}` : ""} ${zoneShort(shown, item.start)}`];
+    const device = deviceZone();
+    if (device && device !== shown && !sameWallClock(item.start, device, shown)) {
+      const startText = format(intl(), { timeZone: device, month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, item.start);
+      const endText = item.end ? format(intl(), { timeZone: device, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, item.end) : "";
       const range = `${startText}${endText ? `–${endText}` : ""}`;
-      lines.push(locale === "en" ? `${text().local}: ${range} (${zoneName})` : `${text().local}：${range}（${zoneName}）`);
+      const code = zoneCode(device, item.start);
+      lines.push(locale === "en" ? `${text().local}: ${range} (${code})` : `${text().local}：${range}（${code}）`);
     }
     return lines;
   }
@@ -120,7 +188,7 @@
     const [time, local] = timeLines(item);
     // Date and time wrap between each other, never inside "台北時間".
     const when = el("p", "home-calendar-event-when");
-    when.append(el("span", "", dayLabel(item.date)), el("span", "", ` · ${time}`));
+    when.append(el("span", "", dayLabel(item.day)), el("span", "", ` · ${time}`));
     node.append(when);
     if (local) node.append(el("p", "home-calendar-event-local", local));
     node.append(el("h3", "", item.title));
@@ -143,7 +211,7 @@
 
   function byDate() {
     const map = new Map();
-    for (const item of events) map.set(item.date, [...(map.get(item.date) || []), item]);
+    for (const item of events) map.set(item.day, [...(map.get(item.day) || []), item]);
     return map;
   }
 
@@ -157,7 +225,7 @@
     month.setAttribute("aria-live", "polite");
     titles.append(month);
     const nav = el("div", "home-calendar-nav");
-    const current = monthOf(taipeiToday());
+    const current = monthOf(currentDay());
     const button = (label, symbol, action, extra) => {
       const node = el("button", extra || "", symbol);
       node.type = "button"; node.setAttribute("aria-label", label);
@@ -183,7 +251,7 @@
   // The month grid. `chips` shows event titles inside the days (the full Monthly view).
   function monthGrid(holder, rerender, { chips = false } = {}) {
     const t = text();
-    const today = taipeiToday();
+    const today = currentDay();
     const dates = byDate();
     const grid = el("div", `home-calendar-grid${chips ? " has-chips" : ""}`);
     grid.setAttribute("role", "group");
@@ -203,7 +271,7 @@
       cell.append(el("span", "home-calendar-day-number", String(day.getUTCDate())));
       if (chips && items.length) {
         const list = el("span", "home-calendar-chips");
-        items.slice(0, 2).forEach(item => list.append(el("span", "home-calendar-chip", `${item.startTime ? `${item.startTime} ` : ""}${item.title}`)));
+        items.slice(0, 2).forEach(item => list.append(el("span", "home-calendar-chip", `${item.start ? `${clockIn(item.start, zone())} ` : ""}${item.title}`)));
         if (items.length > 2) list.append(el("span", "home-calendar-chip more", t.moreOnDay(items.length - 2)));
         cell.append(list);
       }
@@ -237,10 +305,39 @@
     }
     return false;
   }
-  function footer(extra) {
+  // The time zone the times are shown in: a labelled list of the zones and the device's own.
+  function zonePicker() {
+    const t = text();
+    const label = el("label", "home-calendar-zone");
+    label.append(el("span", "", t.zone));
+    const select = el("select");
+    select.dataset.calendarZone = "";
+    const device = deviceZone();
+    const option = (value, name) => { const node = el("option", "", name); node.value = value; select.append(node); };
+    if (device) option(LOCAL, t.mine(zoneName(device)));
+    zoneList().forEach(timeZone => option(timeZone, zoneName(timeZone)));
+    select.value = choice === LOCAL && device ? LOCAL : zone();
+    select.addEventListener("change", () => chooseZone(select.value, select.closest("[data-home-calendar], [data-home-calendar-page]")));
+    label.append(select);
+    return label;
+  }
+  function chooseZone(value, root) {
+    choice = value === LOCAL || zoneList().includes(value) ? value : "";
+    try { if (choice) localStorage.setItem(ZONE_KEY, choice); else localStorage.removeItem(ZONE_KEY); } catch { /* optional */ }
+    arrange();
+    // A selected day belongs to the previous zone's dates.
+    for (const holder of [compact, full]) { holder.selected = ""; holder.expanded = false; }
+    renderAll();
+    // Rendering rebuilt the picker: the keyboard stays on it.
+    root?.querySelector("[data-calendar-zone]")?.focus();
+  }
+
+  // The foot of a calendar: the time zone picker on the homepage (the full page has it at the top)
+  // and the links. Nothing when there is neither.
+  function footer({ picker = false, extra = null } = {}) {
     const t = text();
     const foot = el("div", "home-calendar-foot");
-    foot.append(el("span", "", t.note));
+    if (picker) foot.append(zonePicker());
     const links = el("span", "home-calendar-foot-links");
     if (extra) links.append(extra);
     if (admin) {
@@ -249,22 +346,22 @@
       links.append(manage);
     }
     if (links.childNodes.length) foot.append(links);
-    return foot;
+    return foot.childNodes.length ? foot : null;
   }
 
   // ----- the homepage widget -----
-  const compact = { view: monthOf(taipeiToday()), selected: "", expanded: false };
+  const compact = { view: monthOf(currentDay()), selected: "", expanded: false };
   function renderWidget(focusDate) {
     if (!widget) return;
     const t = text();
     widget.setAttribute("aria-label", t.region);
     if (statusOnly(widget)) return;
-    const today = taipeiToday();
+    const today = currentDay();
     const rerender = date => renderWidget(date);
     widget.append(monthHead(compact, compact.view, rerender), monthGrid(compact, rerender));
     const list = el("div", "home-calendar-list");
     const dates = byDate();
-    const shown = compact.selected ? dates.get(compact.selected) || [] : events.filter(item => item.date >= today);
+    const shown = compact.selected ? dates.get(compact.selected) || [] : events.filter(item => item.day >= today);
     list.append(el("p", "home-calendar-list-title", compact.selected ? dayLabel(compact.selected) : t.upcoming));
     if (!events.length) list.append(el("p", "home-calendar-empty", t.none));
     else if (!shown.length) list.append(el("p", "home-calendar-empty", compact.selected ? t.noneDay : t.noneUpcoming));
@@ -279,13 +376,13 @@
     }
     const all = el("a", "home-calendar-all", t.all);
     all.href = "/events";
-    list.append(footer(all));
+    list.append(footer({ picker: true, extra: all }));
     widget.append(list);
     if (focusDate) widget.querySelector(`[data-date="${focusDate}"]`)?.focus();
   }
 
   // ----- the full calendar page -----
-  const full = { view: monthOf(taipeiToday()), selected: "", expanded: false, showPast: false, layout: initialLayout() };
+  const full = { view: monthOf(currentDay()), selected: "", expanded: false, showPast: false, layout: initialLayout() };
   function initialLayout() {
     const fromUrl = new URLSearchParams(location.search).get("view");
     if (VIEWS.includes(fromUrl)) return fromUrl;
@@ -305,7 +402,8 @@
 
   function pastToggle(list) {
     const t = text();
-    const past = events.filter(item => item.date < taipeiToday());
+    const today = currentDay();
+    const past = events.filter(item => item.day < today);
     if (!past.length) return null;
     const button = el("button", "home-calendar-more", full.showPast ? t.hidePast : t.showPast);
     button.type = "button";
@@ -321,7 +419,7 @@
     container.append(monthHead(full, full.view, rerender, { heading: false }), monthGrid(full, rerender, { chips: true }));
     const list = el("div", "home-calendar-list");
     const prefix = `${full.view.year}-${String(full.view.month).padStart(2, "0")}-`;
-    const shown = full.selected ? byDate().get(full.selected) || [] : events.filter(item => item.date.startsWith(prefix));
+    const shown = full.selected ? byDate().get(full.selected) || [] : events.filter(item => item.day.startsWith(prefix));
     list.append(el("h2", "home-calendar-list-title", full.selected ? dayLabel(full.selected) : t.monthEvents));
     if (!events.length) list.append(el("p", "home-calendar-empty", t.none));
     else if (!shown.length) list.append(el("p", "home-calendar-empty", full.selected ? t.noneDay : t.noneMonth));
@@ -331,8 +429,8 @@
 
   function agendaView(container) {
     const t = text();
-    const today = taipeiToday();
-    const upcoming = events.filter(item => item.date >= today);
+    const today = currentDay();
+    const upcoming = events.filter(item => item.day >= today);
     const wrap = el("div", "home-calendar-agenda");
     if (!events.length) wrap.append(el("p", "home-calendar-empty", t.none));
     else if (!upcoming.length) wrap.append(el("p", "home-calendar-empty", t.noneUpcoming));
@@ -341,7 +439,7 @@
       let list = null;
       if (title) wrap.append(el("h2", "home-calendar-agenda-section", title));
       for (const item of items) {
-        const key = item.date.slice(0, 7);
+        const key = item.day.slice(0, 7);
         if (key !== month) {
           month = key;
           const [year, value] = key.split("-").map(Number);
@@ -352,7 +450,7 @@
         const row = el("li", "home-calendar-agenda-item");
         row.dataset.calendarEvent = item.id;
         const badge = el("div", "home-calendar-date-badge");
-        const date = utcDate(item.date);
+        const date = utcDate(item.day);
         badge.append(el("span", "home-calendar-date-day", String(date.getUTCDate())), el("span", "home-calendar-date-weekday", new Intl.DateTimeFormat(intl(), { timeZone: "UTC", weekday: "short" }).format(date)));
         const body = el("div", "home-calendar-agenda-body");
         const [time, local] = timeLines(item);
@@ -373,8 +471,8 @@
 
   function pinboardView(container) {
     const t = text();
-    const today = taipeiToday();
-    const upcoming = events.filter(item => item.date >= today);
+    const today = currentDay();
+    const upcoming = events.filter(item => item.day >= today);
     const wrap = el("div", "home-calendar-pinboard-wrap");
     if (!events.length) wrap.append(el("p", "home-calendar-empty", t.none));
     else if (!upcoming.length) wrap.append(el("p", "home-calendar-empty", t.noneUpcoming));
@@ -383,7 +481,7 @@
       for (const item of items) {
         const card = el("li", "home-calendar-card");
         card.dataset.calendarEvent = item.id;
-        const date = utcDate(item.date);
+        const date = utcDate(item.day);
         const top = el("div", "home-calendar-card-date");
         top.append(
           el("span", "home-calendar-card-month", new Intl.DateTimeFormat(intl(), { timeZone: "UTC", month: "short" }).format(date)),
@@ -433,14 +531,17 @@
       });
       tabs.append(tab);
     }
-    head.append(titles, tabs);
+    const controls = el("div", "home-calendar-page-controls");
+    controls.append(zonePicker(), tabs);
+    head.append(titles, controls);
     const body = el("div", `home-calendar-page-body view-${full.layout}`);
     body.setAttribute("role", "tabpanel");
     body.dataset.calendarLayout = full.layout;
     if (full.layout === "monthly") monthlyView(body);
     else if (full.layout === "agenda") agendaView(body);
     else pinboardView(body);
-    page.append(head, body, footer());
+    const foot = footer();
+    page.append(head, body, ...(foot ? [foot] : []));
   }
 
   function renderAll() { renderWidget(); renderPage(); }
@@ -453,7 +554,10 @@
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
       if (!Array.isArray(data?.config?.events)) throw new Error("shape");
-      events = data.config.events.filter(item => item && typeof item.date === "string" && typeof item.title === "string");
+      published = data.config.events.filter(item => item && typeof item.id === "string" && typeof item.date === "string" && typeof item.title === "string");
+      instants = data.instants && typeof data.instants === "object" ? data.instants : {};
+      if (usableZone(data.config.defaultTimeZone)) defaultZone = data.config.defaultTimeZone;
+      arrange();
       state = "ready";
     } catch {
       state = "error";

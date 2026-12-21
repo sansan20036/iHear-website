@@ -14,6 +14,8 @@ const container = `ihear-home-calendar-${randomUUID()}`;
 const password = 'isolated-calendar-test-only';
 const docker = args => execFileSync('docker', args, { encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 const migrations = (await readdir('db/migrations')).filter(file => /^\d+_[a-z0-9_]+\.sql$/i.test(file)).sort();
+// What migration 027 seeds: the calendar's first stored form, every time in Taipei time.
+const SEEDED = { schemaVersion: 1, timeZone: 'Asia/Taipei', events: [] };
 let started = false, port, workspace, sql, store;
 const clients = [];
 const databaseUrl = database => `postgres://postgres:${password}@127.0.0.1:${port}/${database}`;
@@ -85,14 +87,16 @@ describe('migration 027 in a disposable PostgreSQL', { timeout: 60_000 }, () => 
     expect(recorded).toEqual({ name: '027_home_calendar.sql', checksum: migrationChecksum(await readFile('db/migrations/027_home_calendar.sql', 'utf8')) });
     const row = await calendarRow();
     expect(row).toMatchObject({ record_version: 1, updated_by: 'migration-027' });
-    expect(JSON.parse(row.value)).toEqual(emptyHomeCalendar());
+    // 027 seeds the calendar as it was first stored (version 1, Taipei time); the store reads
+    // that as an empty version-2 calendar (the store suite below).
+    expect(JSON.parse(row.value)).toEqual(SEEDED);
     const after = await otherState();
     expect(after.settings).toEqual(before.settings);
     expect(after.activity).toEqual(before.activity);
   });
 
   test('rerunning 027 never replaces saved events or their version, and fires no revision', async () => {
-    await sql`UPDATE site_settings SET value = ${JSON.stringify({ ...emptyHomeCalendar(), events: [{ id: 'event-0001', title: 'Kept', date: '2026-11-05', startTime: null, endTime: null, description: '', link: null }] })},
+    await sql`UPDATE site_settings SET value = ${JSON.stringify({ ...emptyHomeCalendar(), events: [{ id: 'event-0001', title: 'Kept', date: '2026-11-05', startTime: null, endTime: null, timeZone: 'America/New_York', description: '', link: null }] })},
       record_version = 7, updated_by = 'owner@example.test' WHERE key = ${HOME_CALENDAR_KEY}`;
     const saved = await calendarRow();
     const revisions = (await otherState()).revisions;
@@ -117,19 +121,20 @@ describe('migration 027 in a disposable PostgreSQL', { timeout: 60_000 }, () => 
 
 describe('calendar store transactions in a disposable PostgreSQL', { timeout: 60_000 }, () => {
   beforeAll(async () => {
-    await sql`UPDATE site_settings SET value = ${JSON.stringify(emptyHomeCalendar())}, record_version = 1, updated_by = 'migration-027' WHERE key = ${HOME_CALENDAR_KEY}`;
+    await sql`UPDATE site_settings SET value = ${JSON.stringify(SEEDED)}, record_version = 1, updated_by = 'migration-027' WHERE key = ${HOME_CALENDAR_KEY}`;
     await sql`DELETE FROM admin_activity_log WHERE entity_type = 'calendar'`;
     vi.stubEnv('POSTGRES_URL', databaseUrl('production_like')); vi.stubEnv('DATABASE_URL', ''); vi.stubEnv('POSTGRES_SSL', 'disable');
     vi.stubEnv('IHEAR_FORCE_FILE_STORE', ''); vi.stubEnv('VERCEL', '1');
     vi.resetModules();
     store = await import('../lib/home-calendar-store');
   });
-  const event = id => ({ id, title: `Event ${id}`, date: '2026-11-05', startTime: '19:00', endTime: null, description: '', link: null });
+  const event = id => ({ id, title: `Event ${id}`, date: '2026-11-05', startTime: '19:00', endTime: null, timeZone: 'America/New_York', description: '', link: null });
   const save = (events, expectedVersion) => store.updateHomeCalendar({ config: { ...emptyHomeCalendar(), events }, expectedVersion, updatedBy: 'owner@example.test', updatedByRole: 'owner' });
 
-  test('reads the seeded empty calendar; a save increments the version and writes one audit entry', async () => {
+  test('reads the seeded version-1 calendar as an empty version-2 one; a save stores version 2, increments the version and writes one audit entry', async () => {
     expect(await store.readHomeCalendar()).toMatchObject({ recordVersion: 1, config: emptyHomeCalendar() });
     expect(await save([event('event-0001')], 1)).toMatchObject({ recordVersion: 2, updatedBy: 'owner@example.test' });
+    expect(JSON.parse((await calendarRow()).value)).toEqual({ ...emptyHomeCalendar(), events: [event('event-0001')] });
     const [audit] = await sql`SELECT action, entity_type, entity_id, changed_fields, entity_version FROM admin_activity_log WHERE entity_type = 'calendar'`;
     expect(audit).toEqual({ action: 'calendar.events.updated', entity_type: 'calendar', entity_id: HOME_CALENDAR_KEY, changed_fields: ['events.event-0001.created'], entity_version: 2 });
   });

@@ -22,8 +22,10 @@ async function check(name, action) {
 const shot = (page, name, options = {}) => page.screenshot({ path: path.join(directory, `${name}.png`), ...options });
 const published = async () => (await fetch(api)).json();
 const context = options => localContext(browser, origin, { external: report.externalRequests, locale: 'zh-TW', timezoneId: 'Asia/Taipei', ...options });
-const taipeiDate = offsetDays => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' })
+// The calendar shows US Eastern time first: its "today" and the dates entered here are Eastern dates.
+const easternDate = offsetDays => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
   .format(new Date(Date.now() + offsetDays * 86_400_000));
+const dayAfter = date => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const expectedRefusal = message => /Failed to load resource: the server responded with a status of (401|403|409)/.test(message);
 const box = async (page, selector) => page.locator(selector).first().boundingBox();
 
@@ -57,7 +59,7 @@ try {
 
   await check('the calendar starts empty: version 1, no events, no editor identity', async () => {
     const initial = await published();
-    expect(initial).toEqual({ config: { schemaVersion: 1, timeZone: 'Asia/Taipei', events: [] }, recordVersion: 1 });
+    expect(initial).toEqual({ config: { schemaVersion: 2, defaultTimeZone: 'America/New_York', events: [] }, recordVersion: 1, instants: {} });
   });
 
   await check('desktop (1440 px): the calendar sits to the right of the photo, empty, without admin controls', async () => {
@@ -69,7 +71,11 @@ try {
     expect(calendar.y + calendar.height).toBeGreaterThan(photo.y);
     await expect(visitor.locator('[data-home-calendar] .home-calendar-title')).toHaveText('活動行事曆');
     await expect(visitor.locator('[data-home-calendar] .home-calendar-empty')).toHaveText('目前沒有活動。');
-    await expect(visitor.locator(`[data-home-calendar] [data-date="${taipeiDate(0)}"]`)).toHaveAttribute('aria-current', 'date');
+    await expect(visitor.locator(`[data-home-calendar] [data-date="${easternDate(0)}"]`)).toHaveAttribute('aria-current', 'date');
+    const zone = visitor.locator('[data-home-calendar] [data-calendar-zone]');
+    await expect(zone).toHaveValue('America/New_York');
+    await expect(zone.locator('option:checked')).toHaveText('美東時間（ET）');
+    await expect(zone.locator('option').first()).toHaveText('我的當地時間：台北時間');
     await expect(visitor.locator('.home-calendar-admin')).toHaveCount(0);
     expect(await noHorizontalOverflow(visitor)).toBe(true);
     await shot(visitor, '01-home-desktop-empty', { clip: { x: 0, y: 0, width: 1440, height: 760 } });
@@ -90,7 +96,7 @@ try {
   const ownerContext = await context({ email: owner, secret });
   const admin = await ownerContext.newPage();
   watch(admin);
-  const date = taipeiDate(3);
+  const date = easternDate(3);
 
   await check('the owner adds an event in /admin/calendar; an invalid time is caught before saving', async () => {
     await admin.setViewportSize({ width: 1280, height: 900 });
@@ -98,7 +104,11 @@ try {
     await expect(admin.locator('.admin-empty')).toBeVisible();
     await shot(admin, '02-admin-empty');
     await admin.locator('.admin-page-head .admin-button.primary').click();
+    await expect(admin.locator('.admin-calendar-form [name="timeZone"]')).toHaveValue('America/New_York');
+    await expect(admin.locator('.admin-calendar-form [name="timeZone"] option:checked')).toHaveText('美東（紐約）');
     await fillEvent(admin, { title: '志工培訓說明會', date, startTime: '19:00', endTime: '18:00' });
+    // 19:00 in New York is 08:00 the next day in Taipei (07:00 while New York is on daylight time).
+    await expect(admin.locator('[data-calendar-elsewhere]')).toHaveText(/^開始時間換算：台灣（台北） \d+\/\d+（週.）0[78]:00$/);
     await admin.locator('.admin-calendar-form button[type="submit"]').click();
     await expect(admin.locator('.admin-calendar-problem')).toBeVisible();
     expect((await published()).recordVersion).toBe(1);
@@ -109,37 +119,84 @@ try {
     await expect(admin.locator('[data-calendar-event] h3')).toHaveText('志工培訓說明會');
     const saved = await published();
     expect(saved.recordVersion).toBe(2);
-    expect(saved.config.events).toEqual([expect.objectContaining({ title: '志工培訓說明會', date, startTime: '19:00', endTime: '20:30', link: { url: 'https://example.org/join', label: '報名表單' } })]);
+    expect(saved.config.events).toEqual([expect.objectContaining({ title: '志工培訓說明會', date, startTime: '19:00', endTime: '20:30', timeZone: 'America/New_York', link: { url: 'https://example.org/join', label: '報名表單' } })]);
+    expect(Object.keys(saved.instants)).toEqual([saved.config.events[0].id]);
+    await expect(admin.locator('[data-calendar-event] .admin-calendar-when')).toContainText('19:00–20:30 美東（紐約）');
+    await expect(admin.locator('[data-calendar-event] .admin-calendar-elsewhere')).toContainText('台灣（台北）');
     await shot(admin, '04-admin-saved');
   });
 
-  await check('the homepage shows the saved event in Taipei time, with a dot on its day', async () => {
+  await check('the homepage shows the saved event in US Eastern time, the visitor\'s own time below it, and a dot on its day', async () => {
     await home(visitor);
     const item = visitor.locator('[data-home-calendar] [data-calendar-event]');
     await expect(item.locator('h3')).toHaveText('志工培訓說明會');
-    await expect(item.locator('.home-calendar-event-when')).toContainText('19:00–20:30 台北時間');
-    await expect(item.locator('.home-calendar-event-local')).toHaveCount(0);
+    await expect(item.locator('.home-calendar-event-when')).toContainText('19:00–20:30 美東時間');
+    await expect(item.locator('.home-calendar-event-local')).toHaveText(/^你的當地時間：.*0[78]:00–0[89]:30（GMT\+8）$/);
     await expect(item.locator('a')).toHaveAttribute('href', 'https://example.org/join');
     await expect(item.locator('a')).toHaveAttribute('rel', 'noopener noreferrer');
-    if (date.slice(0, 7) === taipeiDate(0).slice(0, 7)) await expect(visitor.locator(`[data-date="${date}"]`)).toHaveClass(/has-events/);
+    if (date.slice(0, 7) === easternDate(0).slice(0, 7)) await expect(visitor.locator(`[data-date="${date}"]`)).toHaveClass(/has-events/);
     await shot(visitor, '05-home-desktop-event', { clip: { x: 0, y: 0, width: 1440, height: 760 } });
   });
 
-  await check('a visitor in New York also sees the local time; English labels follow the language switch', async () => {
-    const usContext = await context({ locale: 'en-US', timezoneId: 'America/New_York' });
+  await check('the visitor chooses a time zone: the event moves to its day and time there, and the choice is remembered', async () => {
+    await home(visitor);
+    const zone = visitor.locator('[data-home-calendar] [data-calendar-zone]');
+    const item = visitor.locator('[data-home-calendar] [data-calendar-event]');
+    const next = dayAfter(date);
+    await zone.selectOption('Asia/Taipei');
+    await expect(zone).toBeFocused();
+    await expect(item.locator('.home-calendar-event-when')).toContainText(/0[78]:00–0[89]:30 台北時間/);
+    // The device is in Taipei, so its own time would only repeat the line above.
+    await expect(item.locator('.home-calendar-event-local')).toHaveCount(0);
+    const sameMonth = await visitor.locator(`[data-home-calendar] [data-date="${next}"]:not(.is-outside)`).count();
+    if (sameMonth) {
+      await expect(visitor.locator(`[data-home-calendar] [data-date="${next}"]`)).toHaveClass(/has-events/);
+      if (date.slice(0, 7) === next.slice(0, 7)) await expect(visitor.locator(`[data-home-calendar] [data-date="${date}"]`)).not.toHaveClass(/has-events/);
+    }
+    await shot(visitor, '05b-home-desktop-taipei', { clip: { x: 0, y: 0, width: 1440, height: 760 } });
+    await zone.selectOption('local');
+    await expect(item.locator('.home-calendar-event-when')).toContainText(/0[78]:00–0[89]:30 台北時間/);
+    await visitor.reload();
+    await expect(visitor.locator('[data-home-calendar] .home-calendar-grid')).toBeVisible();
+    await expect(zone).toHaveValue('local');
+    // The full calendar page uses the same choice.
+    await visitor.goto(`${origin}/events?view=agenda`);
+    await expect(visitor.locator('[data-home-calendar-page] [data-calendar-zone]')).toHaveValue('local');
+    await expect(visitor.locator('.home-calendar-agenda-item .home-calendar-event-when')).toContainText('台北時間');
+    await visitor.locator('[data-home-calendar-page] [data-calendar-zone]').selectOption('America/New_York');
+    await expect(visitor.locator('.home-calendar-agenda-item .home-calendar-event-when')).toHaveText('19:00–20:30 美東時間');
+    await home(visitor);
+    await expect(zone).toHaveValue('America/New_York');
+  });
+
+  await check('a visitor in Los Angeles sees Eastern time and the local time; in New York only Eastern time; English labels follow the language switch', async () => {
+    const usContext = await context({ locale: 'en-US', timezoneId: 'America/Los_Angeles' });
     const us = await usContext.newPage();
     watch(us);
     await us.setViewportSize({ width: 1440, height: 900 });
     await home(us);
     await expect(us.locator('[data-home-calendar] .home-calendar-title')).toHaveText('Event calendar');
+    await expect(us.locator('[data-home-calendar] .home-calendar-event-when')).toContainText('19:00–20:30 ET');
+    const zone = us.locator('[data-home-calendar] [data-calendar-zone]');
+    await expect(us.locator('[data-home-calendar] .home-calendar-zone span')).toHaveText('Time zone');
+    await expect(zone.locator('option:checked')).toHaveText('Eastern Time (ET)');
+    await expect(zone.locator('option').first()).toHaveText('My time zone: Pacific Time (PT)');
     const local = us.locator('[data-home-calendar] .home-calendar-event-local');
     await expect(local).toContainText('Your time:');
-    await expect(local).toContainText(/\(E[SD]T\)$/);
+    await expect(local).toContainText(/16:00–17:30 \(P[SD]T\)$/);
     await us.locator('#langSwitch button[data-lang="zhTW"]').click();
     await expect(us.locator('[data-home-calendar] .home-calendar-title')).toHaveText('活動行事曆');
-    await expect(local).toContainText(/^你的當地時間：.*（E[SD]T）$/);
-    await shot(us, '06-home-new-york', { clip: { x: 0, y: 0, width: 1440, height: 760 } });
+    await expect(local).toContainText(/^你的當地時間：.*（P[SD]T）$/);
+    await expect(zone.locator('option:checked')).toHaveText('美東時間（ET）');
+    await shot(us, '06-home-los-angeles', { clip: { x: 0, y: 0, width: 1440, height: 760 } });
     await usContext.close();
+    const easternContext = await context({ locale: 'en-US', timezoneId: 'America/New_York' });
+    const eastern = await easternContext.newPage();
+    watch(eastern);
+    await home(eastern);
+    await expect(eastern.locator('[data-home-calendar] .home-calendar-event-when')).toContainText('19:00–20:30 ET');
+    await expect(eastern.locator('[data-home-calendar] .home-calendar-event-local')).toHaveCount(0);
+    await easternContext.close();
   });
 
   await check('an administrator sees "✎ 管理行事曆" on the homepage', async () => {
@@ -152,8 +209,8 @@ try {
 
   await check('selecting a day lists only that day; an empty day says so', async () => {
     await home(visitor);
-    const other = taipeiDate(1);
-    if (other.slice(0, 7) === taipeiDate(0).slice(0, 7)) {
+    const other = easternDate(1);
+    if (other.slice(0, 7) === easternDate(0).slice(0, 7)) {
       await visitor.locator(`[data-date="${other}"]`).click();
       await expect(visitor.locator('[data-home-calendar] .home-calendar-empty')).toHaveText('這天沒有活動。');
       await visitor.locator(`[data-date="${other}"]`).click();

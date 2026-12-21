@@ -85,6 +85,16 @@
 
 .home-calendar-event-when span { white-space: nowrap; }
 
+/* The time zone the times are shown in (US Eastern first; the visitor can choose another). */
+.home-calendar-zone { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.home-calendar-zone span { flex: none; }
+.home-calendar-zone select {
+  font: inherit; font-weight: 800; color: var(--navy); background: var(--bg-surface); border: 1.5px solid var(--line);
+  border-radius: 999px; padding: 3px 8px; min-width: 0; max-width: 100%; cursor: pointer; text-overflow: ellipsis;
+}
+.home-calendar-zone select:hover { background: var(--bg-subtle); }
+.home-calendar-zone select:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
 /* Links under the homepage calendar: the full calendar and, for administrators, the admin page. */
 .home-calendar-foot-links { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; }
 .home-calendar-all { color: var(--orange-text, #B4661F); font-weight: 800; text-decoration: none; }
@@ -96,6 +106,9 @@
 .home-calendar-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; margin-bottom: 18px; }
 .home-calendar-page-title { margin: 0; font-family: var(--font-h); font-weight: 800; font-size: clamp(1.8rem, 3vw, 2.4rem); color: var(--navy); line-height: 1.15; }
 .home-calendar-page-intro { margin: 6px 0 0; color: var(--ink-soft); font-weight: 700; }
+.home-calendar-page-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; min-width: 0; }
+.home-calendar-page .home-calendar-zone { font-size: .92rem; font-weight: 700; color: var(--ink-soft); }
+.home-calendar-page .home-calendar-zone select { padding: 8px 12px; min-height: 40px; }
 .home-calendar-views { display: inline-flex; padding: 4px; gap: 4px; border: 1.5px solid var(--line); border-radius: 999px; background: var(--bg-subtle); }
 .home-calendar-view {
   font: inherit; font-weight: 800; font-size: .92rem; color: var(--navy); background: transparent; border: 0;
@@ -150,6 +163,11 @@
   .events-page { padding: 24px 0 48px; }
   .home-calendar-page { padding: 16px 14px; border-radius: 22px; }
   .home-calendar-page-head { align-items: stretch; }
+  .home-calendar-page-controls { width: 100%; justify-content: stretch; }
+  .home-calendar-page .home-calendar-zone { width: 100%; }
+  .home-calendar-page .home-calendar-zone select { flex: 1; }
+  /* 16 px keeps a phone from zooming into the page when the list opens. */
+  .home-calendar-zone select { font-size: 16px; }
   .home-calendar-views { display: flex; width: 100%; }
   .home-calendar-view { flex: 1; padding: 9px 6px; }
   /* On a phone the month shows dots; the day's events are listed below. */

@@ -13,6 +13,7 @@ import {
   homeCalendarChangedFields,
   homeCalendarCharacterCount,
   parseHomeCalendarConfig,
+  upgradeHomeCalendarConfig,
   type HomeCalendarConfig,
   type HomeCalendarRecord,
 } from "./home-calendar-types";
@@ -70,7 +71,9 @@ function storedRecord(value: unknown): HomeCalendarRecord {
       || !Number.isFinite(Date.parse(record.updatedAt)) || typeof record.updatedBy !== "string"
       || !record.updatedBy.trim() || homeCalendarCharacterCount(record.updatedBy) > 320) throw new Error();
     return {
-      config: parseHomeCalendarConfig(record.config), recordVersion: record.recordVersion,
+      // A calendar saved before events had their own time zone is read as Taipei time; the stored
+      // row changes only when an administrator next saves.
+      config: parseHomeCalendarConfig(upgradeHomeCalendarConfig(record.config)), recordVersion: record.recordVersion,
       updatedAt: new Date(record.updatedAt).toISOString(), updatedBy: record.updatedBy,
     };
   } catch {

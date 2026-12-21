@@ -1,6 +1,6 @@
 // Homepage calendar: model validation, the public and administrator API, and the local
 // file store. Synthetic data only; no production credentials or requests.
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -9,21 +9,26 @@ import {
   HOME_CALENDAR_MAX_EVENTS,
   emptyHomeCalendar,
   homeCalendarChangedFields,
+  homeCalendarEndInstant,
+  homeCalendarInstants,
   homeCalendarStartInstant,
   parseHomeCalendarConfig,
   publicHomeCalendar,
+  upgradeHomeCalendarConfig,
 } from "../lib/home-calendar-types";
 
 const event = (overrides = {}) => ({
-  id: "event-0001", title: "Volunteer orientation", date: "2026-11-05", startTime: "19:00", endTime: "20:30",
+  id: "event-0001", title: "Volunteer orientation", date: "2026-11-05", startTime: "19:00", endTime: "20:30", timeZone: "America/New_York",
   description: "Line one\nLine two", link: { url: "https://example.org/join", label: "Sign up" }, ...overrides,
 });
 const config = (events = [event()]) => ({ ...emptyHomeCalendar(), events });
+// An event as a version-1 calendar stored it: no time zone of its own, every time in Taipei time.
+const versionOne = item => Object.fromEntries(Object.entries(item).filter(([key]) => key !== "timeZone"));
 const reason = (value) => { try { parseHomeCalendarConfig(value); return "ok"; } catch (error) { return `${error.field}:${error.code}`; } };
 
 describe("calendar model", () => {
   test("an empty calendar and a full event are accepted; events come back sorted", () => {
-    expect(parseHomeCalendarConfig(emptyHomeCalendar())).toEqual({ schemaVersion: 1, timeZone: "Asia/Taipei", events: [] });
+    expect(parseHomeCalendarConfig(emptyHomeCalendar())).toEqual({ schemaVersion: 2, defaultTimeZone: "America/New_York", events: [] });
     const parsed = parseHomeCalendarConfig(config([
       event({ id: "event-0003", date: "2026-11-06", startTime: null, endTime: null }),
       event({ id: "event-0002", date: "2026-11-05", startTime: "09:00", endTime: null }),
@@ -52,6 +57,13 @@ describe("calendar model", () => {
     ["end without start", event({ startTime: null }), "events.0.startTime:required"],
     ["end before start", event({ endTime: "18:59" }), "events.0.endTime:end_before_start"],
     ["end equal to start", event({ endTime: "19:00" }), "events.0.endTime:end_before_start"],
+    ["no time zone", event({ timeZone: undefined }), "events.0.timeZone:invalid_time_zone"],
+    ["an offset instead of a time zone", event({ timeZone: "UTC+8" }), "events.0.timeZone:invalid_time_zone"],
+    ["an unknown time zone", event({ timeZone: "Mars/Olympus" }), "events.0.timeZone:invalid_time_zone"],
+    ["a time zone too long to store", event({ timeZone: `America/${"a".repeat(70)}` }), "events.0.timeZone:invalid_time_zone"],
+    ["a start the clocks skip (New York, 8 Mar 2026 02:30)", event({ date: "2026-03-08", startTime: "02:30", endTime: null }), "events.0.startTime:nonexistent_time"],
+    ["a start that happens twice (New York, 1 Nov 2026 01:30)", event({ date: "2026-11-01", startTime: "01:30", endTime: null }), "events.0.startTime:ambiguous_time"],
+    ["an end the clocks skip", event({ date: "2026-03-08", startTime: "01:00", endTime: "02:30" }), "events.0.endTime:nonexistent_time"],
     ["javascript link", event({ link: { url: "javascript:alert(1)", label: "" } }), "events.0.link.url:invalid_link"],
     ["mailto link", event({ link: { url: "mailto:a@example.org", label: "" } }), "events.0.link.url:invalid_link"],
     ["relative link", event({ link: { url: "/admin", label: "" } }), "events.0.link.url:invalid_link"],
@@ -63,13 +75,36 @@ describe("calendar model", () => {
     expect(reason(config([item]))).toBe(expected);
   });
 
-  test("rejects duplicate ids, too many events, and a wrong schema or time zone", () => {
+  test("rejects duplicate ids, too many events, and a wrong schema or default time zone", () => {
     expect(reason(config([event(), event({ title: "Copy" })]))).toBe("events.1.id:duplicate_id");
     const many = Array.from({ length: HOME_CALENDAR_MAX_EVENTS + 1 }, (_, index) => event({ id: `event-${String(index).padStart(4, "0")}` }));
     expect(reason(config(many))).toBe("events:too_many");
-    expect(reason({ ...config(), timeZone: "America/New_York" })).toBe("config:invalid_request");
-    expect(reason({ ...config(), schemaVersion: 2 })).toBe("config:invalid_request");
+    expect(reason({ ...config(), defaultTimeZone: "Asia/Taipei" })).toBe("config:invalid_request");
+    expect(reason({ ...config(), schemaVersion: 1 })).toBe("config:invalid_request");
     expect(reason({ ...config(), extra: true })).toBe("config:invalid_request");
+    // A version-1 calendar is upgraded only when it is read from storage, never from a request.
+    expect(reason({ schemaVersion: 1, timeZone: "Asia/Taipei", events: [] })).toBe("config:invalid_request");
+  });
+
+  test("a stored version-1 calendar is read as version 2, every event in Taipei time", () => {
+    const upgraded = parseHomeCalendarConfig(upgradeHomeCalendarConfig({ schemaVersion: 1, timeZone: "Asia/Taipei", events: [versionOne(event())] }));
+    expect(upgraded).toEqual({ schemaVersion: 2, defaultTimeZone: "America/New_York", events: [event({ timeZone: "Asia/Taipei" })] });
+    expect(homeCalendarStartInstant(upgraded.events[0]).toISOString()).toBe("2026-11-05T11:00:00.000Z");
+    // A version-2 calendar, and anything that is not a version-1 calendar, is left as it is.
+    expect(upgradeHomeCalendarConfig(upgraded)).toBe(upgraded);
+    for (const other of [null, "text", [], { schemaVersion: 1, timeZone: "America/New_York", events: [] }, { schemaVersion: 1, timeZone: "Asia/Taipei" }]) {
+      expect(upgradeHomeCalendarConfig(other)).toBe(other);
+    }
+  });
+
+  test("events in different time zones are stored by date, all-day first, then by the instant they start", () => {
+    const parsed = parseHomeCalendarConfig(config([
+      event({ id: "event-eastern", startTime: "09:00", endTime: null }),
+      event({ id: "event-taipei", startTime: "20:00", endTime: null, timeZone: "Asia/Taipei" }),
+      event({ id: "event-all-day", startTime: null, endTime: null, timeZone: "Asia/Taipei" }),
+    ]));
+    // 20:00 in Taipei (12:00 UTC) is before 09:00 in New York (14:00 UTC) on the same date.
+    expect(parsed.events.map(item => item.id)).toEqual(["event-all-day", "event-taipei", "event-eastern"]);
   });
 
   test("the largest calendar fits the 400,000-character database limit", () => {
@@ -86,11 +121,27 @@ describe("calendar model", () => {
     expect(homeCalendarChangedFields(before, after)).toEqual(["events.event-0001.updated", "events.event-0003.created", "events.event-0002.deleted"]);
   });
 
-  test("Taipei 19:00 on 5 Nov is 11:00 UTC; the public projection hides the editor", () => {
-    expect(homeCalendarStartInstant(event()).toISOString()).toBe("2026-11-05T11:00:00.000Z");
-    expect(homeCalendarStartInstant(event({ startTime: null }))).toBeNull();
-    expect(publicHomeCalendar({ config: config(), recordVersion: 4, updatedAt: "2026-10-29T00:00:00.000Z", updatedBy: "private@example.com" }))
-      .toEqual({ config: config(), recordVersion: 4 });
+  test("an event's instants follow its own time zone, with daylight saving time", () => {
+    // New York is UTC-5 in November (EST) and UTC-4 in July (EDT); Taipei is UTC+8 all year.
+    expect(homeCalendarStartInstant(event()).toISOString()).toBe("2026-11-06T00:00:00.000Z");
+    expect(homeCalendarEndInstant(event()).toISOString()).toBe("2026-11-06T01:30:00.000Z");
+    expect(homeCalendarStartInstant(event({ date: "2026-07-05" })).toISOString()).toBe("2026-07-05T23:00:00.000Z");
+    expect(homeCalendarStartInstant(event({ timeZone: "Asia/Taipei" })).toISOString()).toBe("2026-11-05T11:00:00.000Z");
+    expect(homeCalendarStartInstant(event({ startTime: null, endTime: null }))).toBeNull();
+    expect(homeCalendarEndInstant(event({ endTime: null }))).toBeNull();
+  });
+
+  test("the public projection gives each timed event's instants and hides the editor", () => {
+    const calendar = parseHomeCalendarConfig(config([
+      event(), event({ id: "event-0002", endTime: null, timeZone: "Asia/Taipei" }), event({ id: "event-0003", startTime: null, endTime: null }),
+    ]));
+    const instants = {
+      "event-0001": { start: "2026-11-06T00:00:00.000Z", end: "2026-11-06T01:30:00.000Z" },
+      "event-0002": { start: "2026-11-05T11:00:00.000Z", end: null },
+    };
+    expect(homeCalendarInstants(calendar)).toEqual(instants);
+    expect(publicHomeCalendar({ config: calendar, recordVersion: 4, updatedAt: "2026-10-29T00:00:00.000Z", updatedBy: "private@example.com" }))
+      .toEqual({ config: calendar, recordVersion: 4, instants });
   });
 });
 
@@ -124,7 +175,8 @@ describe("calendar API", async () => {
 
   test("visitors read the events and version, uncached, without the editor's identity", async () => {
     const result = await json(await route.GET());
-    expect(result).toEqual({ status: 200, body: { config: record.config, recordVersion: 3 }, cache: "no-store" });
+    const instants = { "event-0001": { start: "2026-11-06T00:00:00.000Z", end: "2026-11-06T01:30:00.000Z" } };
+    expect(result).toEqual({ status: 200, body: { config: record.config, recordVersion: 3, instants }, cache: "no-store" });
     expect(JSON.stringify(result.body)).not.toContain("private@example.com");
   });
 
@@ -135,7 +187,7 @@ describe("calendar API", async () => {
 
   test("an owner saves; the identity and role come from the session, not the body", async () => {
     const result = await json(await route.POST(post()));
-    expect(result).toMatchObject({ status: 200, body: { ok: true, recordVersion: 4 }, cache: "no-store" });
+    expect(result).toMatchObject({ status: 200, body: { ok: true, recordVersion: 4, instants: { "event-0001": { start: "2026-11-06T00:00:00.000Z" } } }, cache: "no-store" });
     expect(store.updateHomeCalendar).toHaveBeenCalledWith(expect.objectContaining({ expectedVersion: 3, updatedBy: "owner@example.com", updatedByRole: "owner" }));
   });
 
@@ -227,6 +279,20 @@ describe("calendar local store", () => {
     const results = await Promise.allSettled([save([event()], 1), save([event({ id: "event-0002" })], 1)]);
     expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
     expect((await store.readHomeCalendar()).recordVersion).toBe(2);
+  });
+
+  test("a calendar saved before events had time zones is read in Taipei time and stays as stored until the next save", async () => {
+    const file = path.join(directory, "home-calendar.json");
+    const stored = { record: { config: { schemaVersion: 1, timeZone: "Asia/Taipei", events: [versionOne(event())] }, recordVersion: 6, updatedAt: "2026-11-01T00:00:00.000Z", updatedBy: "owner@example.com" }, activity: [] };
+    await writeFile(file, JSON.stringify(stored));
+    expect(await store.readHomeCalendar()).toMatchObject({ recordVersion: 6, config: { schemaVersion: 2, defaultTimeZone: "America/New_York", events: [event({ timeZone: "Asia/Taipei" })] } });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(stored);
+    // Saving the same event back with a new one changes only what the administrator changed.
+    const added = event({ id: "event-0002", title: "In Eastern time" });
+    expect(await save([event({ timeZone: "Asia/Taipei" }), added], 6)).toMatchObject({ recordVersion: 7 });
+    const after = JSON.parse(await readFile(file, "utf8"));
+    expect(after.record.config).toMatchObject({ schemaVersion: 2, defaultTimeZone: "America/New_York" });
+    expect(after.activity.at(-1).changedFields).toEqual(["events.event-0002.created"]);
   });
 
   test("a hosted deployment without a database reports unavailable, never an empty calendar", async () => {
